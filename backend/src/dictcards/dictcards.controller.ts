@@ -20,6 +20,7 @@ import {
 import { DictcardsService } from './dictcards.service';
 import { CreateDictcardDto } from './dto/create-dictcard.dto';
 import { UpdateDictcardDto } from './dto/update-dictcard.dto';
+import { UpdateTermDto } from './dto/update-term.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtUser } from '../auth/interfaces/jwt-user.interface';
 
@@ -76,6 +77,21 @@ export class DictcardsController {
     @Body() updateDictcardDto: UpdateDictcardDto,
   ) {
     return this.dictcardsService.update(user, id, updateDictcardDto);
+  }
+
+  @Patch(':moduleId/terms/:termId')
+  @ApiOperation({ summary: 'Update one term in a dictcard module' })
+  @ApiResponse({ status: 200, description: 'The saved term' })
+  @ApiResponse({ status: 400, description: 'Invalid term update' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 404, description: 'Module or term not found' })
+  updateTerm(
+    @CurrentUser() user: JwtUser,
+    @Param('moduleId') moduleId: string,
+    @Param('termId') termId: string,
+    @Body() updateTermDto: UpdateTermDto,
+  ) {
+    return this.dictcardsService.updateTerm(user, moduleId, termId, updateTermDto);
   }
 
   @Delete(':id')

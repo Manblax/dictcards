@@ -14,6 +14,7 @@ import {
   register,
   synthesizeSpeech,
   updateModule,
+  updateTerm,
   uploadFile,
 } from "./api";
 
@@ -169,6 +170,41 @@ describe("api utilities", () => {
     await expect(deleteModule("module-1")).rejects.toThrow(
       "Failed to delete module",
     );
+  });
+
+  it("updates only the addressed card with authentication and an explicit image removal", async () => {
+    const savedTerm = { id: "term-1", term: "hedged in", definition: "enclosed", image: null, isFavorite: true };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(savedTerm));
+    vi.stubGlobal("fetch", fetchMock);
+    const data = { term: "hedged in", definition: "enclosed", image: null };
+
+    await expect(updateTerm("module-1", "term-1", data, { token: "explicit-token" })).resolves.toEqual({
+      id: "term-1", term: "hedged in", definition: "enclosed", image: undefined, isFavorite: true,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://localhost:3001/dictcards/module-1/terms/term-1");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual(data);
+    expect(init.headers.get("Authorization")).toBe("Bearer explicit-token");
+    expect(init.headers.get("Content-Type")).toBe("application/json");
+  });
+
+  it("uses the stored token for card edits and preserves an omitted image field", async () => {
+    localStorage.setItem("token", "stored-token");
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ id: "term-2", term: "bore", definition: "" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateTerm("module-1", "term-2", { term: "bore", definition: "" });
+
+    expect(fetchMock.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer stored-token");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ term: "bore", definition: "" });
+  });
+
+  it.each([400, 401, 404, 500])("rejects unsuccessful card updates (%s)", async (status) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
+    await expect(updateTerm("module-1", "term-1", { term: "edited", definition: "" })).rejects.toThrow();
   });
 
   it("looks up dictionary entries with the stored source preference", async () => {

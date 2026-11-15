@@ -1,7 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { DictcardsService } from './dictcards.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { JwtUser } from '../auth/interfaces/jwt-user.interface';
+import { UpdateTermDto } from './dto/update-term.dto';
 
 describe('DictcardsService', () => {
   let service: DictcardsService;
@@ -11,6 +13,11 @@ describe('DictcardsService', () => {
       findFirst: jest.Mock;
       create: jest.Mock;
     };
+    $transaction: jest.Mock;
+  };
+  let transaction: {
+    module: { findFirst: jest.Mock; update: jest.Mock };
+    term: { findFirst: jest.Mock; update: jest.Mock };
   };
 
   const user: JwtUser = {
@@ -19,12 +26,17 @@ describe('DictcardsService', () => {
   };
 
   beforeEach(async () => {
+    transaction = {
+      module: { findFirst: jest.fn(), update: jest.fn() },
+      term: { findFirst: jest.fn(), update: jest.fn() },
+    };
     prisma = {
       module: {
         findMany: jest.fn(),
         findFirst: jest.fn(),
         create: jest.fn(),
       },
+      $transaction: jest.fn(async (callback) => callback(transaction)),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -148,6 +160,141 @@ describe('DictcardsService', () => {
           orderBy: { position: 'asc' },
         },
       },
+    });
+  });
+
+  describe('updateTerm', () => {
+    const input = { term: 'bore', definition: 'To give birth to young' };
+
+    beforeEach(() => {
+      transaction.module.findFirst.mockResolvedValue({ id: 'module-1' });
+      transaction.term.findFirst.mockResolvedValue({ id: 'term-1' });
+    });
+
+    it('updates only the selected term in place and touches the module in one transaction', async () => {
+      const savedTerm = {
+        id: 'term-1',
+        moduleId: 'module-1',
+        ...input,
+        image: '/uploads/existing.jpg',
+        isFavorite: true,
+        position: 3,
+      };
+      transaction.term.update.mockResolvedValue(savedTerm);
+
+      await expect(service.updateTerm(user, 'module-1', 'term-1', input))
+        .resolves.toEqual(savedTerm);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(transaction.module.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'module-1',
+          OR: [{ userId: 'user-1' }, { userId: null, author: 'alice' }],
+        },
+        select: { id: true },
+      });
+      expect(transaction.term.findFirst).toHaveBeenCalledWith({
+        where: { id: 'term-1', moduleId: 'module-1' },
+        select: { id: true },
+      });
+      expect(transaction.term.update).toHaveBeenCalledTimes(1);
+      expect(transaction.term.update).toHaveBeenCalledWith({
+        where: { id: 'term-1', moduleId: 'module-1' },
+        data: input,
+      });
+      expect(transaction.module.update).toHaveBeenCalledWith({
+        where: { id: 'module-1' },
+        data: { updatedAt: expect.any(Date) },
+      });
+    });
+
+    it.each(['/uploads/new.jpg', null])('explicitly changes the image to %p', async (image) => {
+      await service.updateTerm(user, 'module-1', 'term-1', { ...input, image });
+
+      expect(transaction.term.update).toHaveBeenCalledWith({
+        where: { id: 'term-1', moduleId: 'module-1' },
+        data: { ...input, image },
+      });
+    });
+
+    it.each([
+      { term: '', definition: 'A definition' },
+      { term: 'A term', definition: '' },
+    ])('allows one empty side and preserves entered whitespace', async (value) => {
+      const draft = { ...value, term: ` ${value.term} ` };
+      await service.updateTerm(user, 'module-1', 'term-1', draft);
+
+      expect(transaction.term.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: draft,
+      }));
+    });
+
+    it('ignores fields that cannot be changed through single-term editing', async () => {
+      const request = {
+        ...input,
+        id: 'another-term',
+        moduleId: 'another-module',
+        isFavorite: false,
+        position: 0,
+      };
+
+      await service.updateTerm(user, 'module-1', 'term-1', request);
+
+      expect(transaction.term.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: input,
+      }));
+    });
+
+    it('returns 404 without changing data when the module is unavailable to the user', async () => {
+      transaction.module.findFirst.mockResolvedValue(null);
+
+      await expect(service.updateTerm(user, 'module-1', 'term-1', input))
+        .rejects.toThrow(new NotFoundException('Module not found'));
+
+      expect(transaction.term.findFirst).not.toHaveBeenCalled();
+      expect(transaction.term.update).not.toHaveBeenCalled();
+      expect(transaction.module.update).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 without changing data when the term is absent or belongs to another module', async () => {
+      transaction.term.findFirst.mockResolvedValue(null);
+
+      await expect(service.updateTerm(user, 'module-1', 'other-term', input))
+        .rejects.toThrow(new NotFoundException('Term not found'));
+
+      expect(transaction.term.findFirst).toHaveBeenCalledWith({
+        where: { id: 'other-term', moduleId: 'module-1' },
+        select: { id: true },
+      });
+      expect(transaction.term.update).not.toHaveBeenCalled();
+      expect(transaction.module.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      null,
+      [],
+      'invalid',
+      {},
+      { term: 'word' },
+      { definition: 'meaning' },
+      { term: 1, definition: 'meaning' },
+      { term: 'word', definition: null },
+      { term: ' \n ', definition: '\t' },
+      { ...input, image: 42 },
+      { ...input, image: {} },
+    ])('rejects malformed input before starting a write transaction: %p', async (value) => {
+      await expect(service.updateTerm(user, 'module-1', 'term-1', value as UpdateTermDto))
+        .rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('propagates a transaction failure rather than returning a saved term', async () => {
+      transaction.term.update.mockResolvedValue({ id: 'term-1', ...input });
+      transaction.module.update.mockRejectedValue(new Error('Write failed'));
+
+      await expect(service.updateTerm(user, 'module-1', 'term-1', input))
+        .rejects.toThrow('Write failed');
     });
   });
 });

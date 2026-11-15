@@ -62,11 +62,11 @@ test("long exports fit and clipboard failure offers a selected manual copy", asy
   });
   const copy = page.getByRole("button", { name: "Копировать текст", exact: true });
   await copy.click();
-  await expect(page.getByRole("status")).toContainText("скопируйте его вручную");
+  const dialog = page.getByRole("dialog", { name: "Экспортировать", exact: true });
+  await expect(dialog.getByRole("status")).toContainText("скопируйте его вручную");
   const preview = page.getByRole("textbox", { name: "Содержание модуля", exact: true });
   await expect(preview).toBeFocused();
   expect(await preview.evaluate((element: HTMLTextAreaElement) => element.selectionEnd - element.selectionStart)).toBe((await preview.inputValue()).length);
-  const dialog = page.getByRole("dialog", { name: "Экспортировать", exact: true });
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByRole("button", { name: "Закрыть экспорт", exact: true }).click();
   await expect(dialog).not.toBeVisible();

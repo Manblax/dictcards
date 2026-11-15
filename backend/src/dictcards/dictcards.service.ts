@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { CreateDictcardDto } from './dto/create-dictcard.dto';
 import { UpdateDictcardDto } from './dto/update-dictcard.dto';
+import { UpdateTermDto, validateUpdateTerm } from './dto/update-term.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import type { JwtUser } from '../auth/interfaces/jwt-user.interface';
 
@@ -121,6 +122,47 @@ export class DictcardsService {
       }
 
       return updatedModule;
+    });
+  }
+
+  async updateTerm(
+    user: JwtUser,
+    moduleId: string,
+    termId: string,
+    updateTermDto: UpdateTermDto,
+  ) {
+    const data = validateUpdateTerm(updateTermDto);
+
+    return this.prisma.$transaction(async (tx) => {
+      const existingModule = await tx.module.findFirst({
+        where: this.moduleAccessWhere(user, moduleId),
+        select: { id: true },
+      });
+
+      if (!existingModule) {
+        throw new NotFoundException('Module not found');
+      }
+
+      const existingTerm = await tx.term.findFirst({
+        where: { id: termId, moduleId: existingModule.id },
+        select: { id: true },
+      });
+
+      if (!existingTerm) {
+        throw new NotFoundException('Term not found');
+      }
+
+      const updatedTerm = await tx.term.update({
+        where: { id: existingTerm.id, moduleId: existingModule.id },
+        data,
+      });
+
+      await tx.module.update({
+        where: { id: existingModule.id },
+        data: { updatedAt: new Date() },
+      });
+
+      return updatedTerm;
     });
   }
 

@@ -1,4 +1,4 @@
-import type { Module } from "@/types/module";
+import type { Module, Term } from "@/types/module";
 import { getDictionarySourcePreference, type DictionarySourcePreference } from "@/lib/dictionary-settings";
 
 const PUBLIC_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
@@ -187,6 +187,36 @@ export async function deleteModule(id: string, options: RequestOptions = {}) {
   }
   
   return res.json();
+}
+
+export interface UpdateTermInput {
+  term: string;
+  definition: string;
+  image?: string | null;
+}
+
+export async function updateTerm(
+  moduleId: string,
+  termId: string,
+  data: UpdateTermInput,
+  options: RequestOptions = {},
+): Promise<Term> {
+  const res = await apiFetch(
+    `/dictcards/${encodeURIComponent(moduleId)}/terms/${encodeURIComponent(termId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    options.token,
+  );
+
+  if (!res.ok) {
+    throw new Error("Failed to update term");
+  }
+
+  const saved = await res.json();
+  return { ...saved, image: saved.image ?? undefined };
 }
 
 export async function lookupDictionary(
