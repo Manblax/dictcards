@@ -315,7 +315,9 @@ export default function ModuleForm({ initialData, mode }: ModuleFormProps) {
     }
 
     // Фильтруем пустые карточки
+    const existingIds = new Set(initialData?.terms?.map((term) => term.id));
     const validTerms = cards.filter(c => c.term.trim() || c.definition.trim()).map(c => ({
+      ...(mode === "edit" && existingIds.has(c.id) ? { id: c.id } : {}),
       term: c.term,
       definition: c.definition,
       image: c.image

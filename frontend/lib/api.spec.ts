@@ -15,6 +15,7 @@ import {
   synthesizeSpeech,
   updateModule,
   updateTerm,
+  setTermFavorite,
   uploadFile,
 } from "./api";
 
@@ -205,6 +206,24 @@ describe("api utilities", () => {
   it.each([400, 401, 404, 500])("rejects unsuccessful card updates (%s)", async (status) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
     await expect(updateTerm("module-1", "term-1", { term: "edited", definition: "" })).rejects.toThrow();
+  });
+
+  it.each([false, true])("sets the requested favorite value (%s) with authentication", async (isFavorite) => {
+    const saved = { id: "term-1", term: "bore", definition: "meaning", image: null, isFavorite };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(saved));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(setTermFavorite("module-1", "term-1", isFavorite, { token: "explicit-token" }))
+      .resolves.toEqual({ ...saved, image: undefined });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://localhost:3001/dictcards/module-1/terms/term-1/favorite");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({ isFavorite });
+    expect(init.headers.get("Authorization")).toBe("Bearer explicit-token");
+  });
+
+  it("rejects a failed favorite write so the UI can roll back", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 500 })));
+    await expect(setTermFavorite("module-1", "term-1", true)).rejects.toThrow("Failed to update favorite");
   });
 
   it("looks up dictionary entries with the stored source preference", async () => {

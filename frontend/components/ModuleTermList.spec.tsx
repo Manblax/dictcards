@@ -2,14 +2,15 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { updateTerm, uploadFile } from "@/lib/api";
+import { setTermFavorite, updateTerm, uploadFile } from "@/lib/api";
 import type { Term } from "@/types/module";
 import ModuleTermList from "./ModuleTermList";
 
-const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+const { refresh, search } = vi.hoisted(() => ({ refresh: vi.fn(), search: { query: "" } }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }), useSearchParams: () => new URLSearchParams(search.query) }));
 vi.mock("@/lib/api", () => ({
   updateTerm: vi.fn(),
+  setTermFavorite: vi.fn(),
   uploadFile: vi.fn(),
   getPublicApiUrl: (path: string) => new URL(path, "http://localhost:3001").toString(),
 }));
@@ -49,8 +50,13 @@ async function openEditor(index = 1) {
 describe("inline card editing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    search.query = "";
     vi.mocked(updateTerm).mockReset();
     vi.mocked(uploadFile).mockReset();
+    vi.mocked(setTermFavorite).mockReset();
+    vi.mocked(setTermFavorite).mockImplementation(async (_moduleId, termId, isFavorite) => ({
+      ...terms.find((term) => term.id === termId)!, isFavorite,
+    }));
     vi.mocked(updateTerm).mockImplementation(async (_moduleId, termId, data) => ({
       ...terms.find((term) => term.id === termId)!,
       ...data,
@@ -284,5 +290,94 @@ describe("inline card editing", () => {
     expect(updateTerm).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(field("Термин", 2), { key: "Escape" });
     expect(screen.getByText("bore")).toBeVisible();
+  });
+
+  it("saves an individual star without saving the active text draft", async () => {
+    const { user } = await openEditor(2);
+    await user.type(field("Термин", 2), " draft");
+    await user.click(screen.getByRole("button", { name: "Добавить в избранное: bore" }));
+    expect(setTermFavorite).toHaveBeenCalledExactlyOnceWith("module-1", "term-2", true);
+    expect(field("Термин", 2)).toHaveValue("bore draft");
+    expect(screen.getByRole("button", { name: "Убрать из избранного: bore" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("tab", { name: "Избранные (2)" })).toBeVisible();
+    expect(updateTerm).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks duplicate star writes and practice while a favorite save is pending", async () => {
+    const pending = deferred<Term>();
+    vi.mocked(setTermFavorite).mockReturnValueOnce(pending.promise);
+    const { user } = await openEditor(2);
+    await user.click(screen.getByRole("button", { name: "Добавить в избранное: bore" }));
+    const star = screen.getByRole("button", { name: "Убрать из избранного: bore" });
+    expect(star).toBeDisabled();
+    await user.click(star);
+    expect(setTermFavorite).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("link", { name: "card" })).toHaveAttribute("aria-disabled", "true");
+    await act(async () => pending.resolve({ ...terms[1], isFavorite: true }));
+    expect(star).toBeEnabled();
+    expect(screen.getByRole("link", { name: "card" })).toHaveAttribute("href", "/module/module-1/card");
+  });
+
+  it("rolls back a failed star write and permits retry", async () => {
+    vi.mocked(setTermFavorite).mockRejectedValueOnce(new Error("offline"));
+    const { user } = await openEditor(2);
+    await user.click(screen.getByRole("button", { name: "Добавить в избранное: bore" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Не удалось изменить избранное");
+    expect(screen.getByRole("tab", { name: "Избранные (1)" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Добавить в избранное: bore" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Избранные (2)" })).toBeVisible();
+  });
+
+  it("does not overwrite a newer star change with an older text-save response", async () => {
+    const pending = deferred<Term>();
+    vi.mocked(updateTerm).mockReturnValueOnce(pending.promise);
+    const { user, rerender } = await openEditor();
+    await user.type(field(), " saved");
+    await user.click(saveButton());
+    await user.click(screen.getByRole("button", { name: "Убрать из избранного: hedged in" }));
+    await act(async () => pending.resolve({ ...terms[0], term: "hedged in saved", isFavorite: true }));
+    expect(screen.getByRole("button", { name: "Добавить в избранное: hedged in saved" })).toHaveAttribute("aria-pressed", "false");
+    rerender(<ModuleTermList moduleId="module-1" initialTerms={terms.map((term) => ({ ...term }))} />);
+    expect(screen.getByRole("button", { name: "Добавить в избранное: hedged in saved" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("does not overwrite saved text with an older favorite response", async () => {
+    const pending = deferred<Term>();
+    vi.mocked(setTermFavorite).mockReturnValueOnce(pending.promise);
+    const { user } = await openEditor(2);
+    await user.click(screen.getByRole("button", { name: "Добавить в избранное: bore" }));
+    await user.type(field("Термин", 2), " saved");
+    await user.click(saveButton(2));
+    await act(async () => pending.resolve({ ...terms[1], isFavorite: true }));
+    expect(screen.getByText("bore saved")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Убрать из избранного: bore saved" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the last star choice when a refresh from a previous toggle arrives late", async () => {
+    const { user, rerender } = await openEditor(2);
+    await user.click(screen.getByRole("button", { name: "Добавить в избранное: bore" }));
+    await user.click(screen.getByRole("button", { name: "Убрать из избранного: bore" }));
+    rerender(<ModuleTermList moduleId="module-1" initialTerms={[terms[0], { ...terms[1], isFavorite: true }]} />);
+    expect(screen.getByRole("button", { name: "Добавить в избранное: bore" })).toHaveAttribute("aria-pressed", "false");
+    rerender(<ModuleTermList moduleId="module-1" initialTerms={terms.map((term) => ({ ...term }))} />);
+    expect(screen.getByRole("button", { name: "Добавить в избранное: bore" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps a failed star addition retryable after switching to the starred filter", async () => {
+    const pending = deferred<Term>();
+    vi.mocked(setTermFavorite).mockReturnValueOnce(pending.promise);
+    const user = userEvent.setup();
+    const { rerender } = render(<ModuleTermList moduleId="module-1" initialTerms={terms} />);
+    await user.click(screen.getByRole("button", { name: "Добавить в избранное: bore" }));
+    search.query = "starred=1";
+    rerender(<ModuleTermList moduleId="module-1" initialTerms={terms} />);
+    await act(async () => pending.reject(new Error("offline")));
+    expect(screen.queryByRole("article", { name: "Карточка 2" })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Не удалось добавить «bore» в избранное");
+    await user.click(screen.getByRole("button", { name: "Повторить добавление в избранное: bore" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Убрать из избранного: bore" })).toHaveAttribute("aria-pressed", "true");
   });
 });

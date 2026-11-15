@@ -4,20 +4,22 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import ModuleActions from "@/components/ModuleActions";
 import ModuleTermList from "@/components/ModuleTermList";
-import ModuleStudyModes from "@/components/ModuleStudyModes";
+import { getStudyHref, isStarredStudy, type StudySearchParams } from "@/lib/study-scope";
 
 interface ModulePageProps {
+  searchParams: Promise<StudySearchParams>;
   params: Promise<{
     id: string;
   }>;
 }
 
-export default async function ModulePage({ params }: ModulePageProps) {
+export default async function ModulePage({ params, searchParams }: ModulePageProps) {
   const { id } = await params;
+  const starredOnly = isStarredStudy(await searchParams);
   const token = await getServerAuthToken();
 
   if (!token) {
-    redirect(`/login?redirect=/module/${id}`);
+    redirect(`/login?redirect=${encodeURIComponent(getStudyHref(id, starredOnly))}`);
   }
 
   const module = await getModule(id, { token });
@@ -62,12 +64,7 @@ export default async function ModulePage({ params }: ModulePageProps) {
             <p className="text-neutral-content mb-6 break-words">{module.description}</p>
           )}
 
-          {/* Кнопки режимов обучения */}
-          <ModuleStudyModes moduleId={module.id} />
         </div>
-
-        {/* Заголовок списка */}
-        <h2 className="mb-4 text-lg font-bold text-[var(--app-text-strong)] sm:text-xl">Термины в этом модуле ({module.terms?.length || 0})</h2>
 
         {/* Список карточек */}
         <div className="space-y-3">

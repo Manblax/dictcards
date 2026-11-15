@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import StudyScope, { StudyModuleLink } from "./StudyScope";
+import { getStudySessionId, getStudyTermsRevision } from "@/lib/study-scope";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, RefObject } from "react";
 
@@ -20,13 +22,27 @@ interface WriteExerciseProps {
   moduleId: string;
   moduleTitle: string;
   terms: Term[];
+  starredOnly?: boolean;
 }
 
-export default function WriteExercise({
+export default function WriteExercise(props: WriteExerciseProps) {
+  const starredOnly = props.starredOnly ?? false;
+  return (
+    <StudyScope moduleId={props.moduleId} moduleTitle={props.moduleTitle} starredOnly={starredOnly} termCount={props.terms.length}>
+      <WriteExerciseContent key={`${getStudySessionId(props.moduleId, starredOnly)}:${getStudyTermsRevision(props.terms)}`} {...props} />
+    </StudyScope>
+  );
+}
+
+function WriteExerciseContent({
   moduleId,
   moduleTitle,
   terms,
+  starredOnly = false,
 }: WriteExerciseProps) {
+  const sessionId = getStudySessionId(moduleId, starredOnly);
+  // The parent remounts on content/scope changes; metadata refreshes keep this session.
+  const [sessionTerms] = useState(terms);
   const [state, setState] = useState<WriteExerciseState | null>(null);
   const [answer, setAnswer] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -36,19 +52,19 @@ export default function WriteExercise({
   );
 
   useEffect(() => {
-    if (terms.length === 0) {
+    if (sessionTerms.length === 0) {
       return;
     }
 
-    const restoredState = loadWriteSession(sessionStorage, moduleId, terms);
-    setState(restoredState ?? createInitialWriteState(terms));
-  }, [moduleId, terms]);
+    const restoredState = loadWriteSession(sessionStorage, sessionId, sessionTerms);
+    setState(restoredState ?? createInitialWriteState(sessionTerms));
+  }, [sessionId, sessionTerms]);
 
   useEffect(() => {
     if (state) {
-      saveWriteSession(sessionStorage, moduleId, terms, state);
+      saveWriteSession(sessionStorage, sessionId, sessionTerms, state);
     }
-  }, [moduleId, state, terms]);
+  }, [sessionId, state, sessionTerms]);
 
   useEffect(() => {
     if (state && !state.completed && !state.feedback) {
@@ -113,9 +129,9 @@ export default function WriteExercise({
   };
 
   const handleRestart = () => {
-    clearWriteSession(sessionStorage, moduleId);
+    clearWriteSession(sessionStorage, sessionId);
     setAnswer("");
-    setState(createInitialWriteState(terms));
+    setState(createInitialWriteState(sessionTerms));
   };
 
   return (
@@ -190,13 +206,13 @@ function WriteSidebar({
 
   return (
     <aside className="study-status min-w-0 xl:sticky xl:top-[calc(var(--app-header-height)+1.25rem)] xl:self-start">
-      <Link
-        href={`/module/${moduleId}`}
+      <StudyModuleLink
+        moduleId={moduleId}
         className="btn btn-ghost mb-4 justify-start gap-2 px-2 text-[var(--app-text-strong)]"
       >
         <span aria-hidden="true">←</span>
         Назад к модулю
-      </Link>
+      </StudyModuleLink>
 
       <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-panel)] p-4 shadow-sm sm:p-5">
         <div className="mb-5 flex items-center gap-3 border-b border-[var(--app-divider)] pb-4">
@@ -466,9 +482,9 @@ function WriteSummary({
           <button type="button" className="btn btn-primary" onClick={onRestart}>
             Пройти заново
           </button>
-          <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </section>
 
@@ -549,9 +565,9 @@ function EmptyWriteExercise({
           <Link href={`/module/${moduleId}/edit`} className="btn btn-primary">
             Добавить термины
           </Link>
-          <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </section>
     </div>

@@ -1,9 +1,12 @@
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 
 const terms = Array.from({ length: 12 }, (_, index) => ({
   id: `term-${index}`,
   term: ['carry on', 'look up', 'figure out', 'break down'][index % 4] + (index > 3 ? ` ${index}` : ''),
   definition: index === 0 ? 'A long definition explaining how to continue an activity despite difficulties, with enough text to wrap naturally across several lines.' : `Definition for term ${index + 1}`,
+  isFavorite: false,
+  position: index,
 }));
 const module = {
   id: 'responsive', title: 'English practice: phrasal verbs and everyday expressions',
@@ -22,6 +25,18 @@ function getEditableModule(id) {
   return editableModules.get(id);
 }
 
+async function readJson(req, res) {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  try {
+    return JSON.parse(body);
+  } catch {
+    res.statusCode = 400;
+    res.end(JSON.stringify({ message: 'Invalid JSON' }));
+    return null;
+  }
+}
+
 createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -37,26 +52,55 @@ createServer(async (req, res) => {
     for await (const chunk of req) { /* Consume the uploaded multipart body. */ }
     return res.end(JSON.stringify({ url: `/uploads/inline-${++uploadCount}.svg` }));
   }
-  const termRoute = url.pathname.match(/^\/dictcards\/(inline-[^/]+)\/terms\/([^/]+)$/);
+  const termRoute = url.pathname.match(/^\/dictcards\/(inline-[^/]+)\/terms\/([^/]+)(\/favorite)?$/);
   if (termRoute && req.method === 'PATCH') {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    let update;
-    try {
-      update = JSON.parse(body);
-    } catch {
-      res.statusCode = 400;
-      return res.end(JSON.stringify({ message: 'Invalid JSON' }));
-    }
+    const update = await readJson(req, res);
+    if (!update) return;
     const targetModule = getEditableModule(termRoute[1]);
     const term = targetModule.terms.find(term => term.id === termRoute[2]);
     if (!term) {
       res.statusCode = 404;
       return res.end(JSON.stringify({ message: 'Term not found' }));
     }
-    Object.assign(term, update);
+    if (termRoute[3]) {
+      if (typeof update.isFavorite !== 'boolean') {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ message: 'isFavorite must be boolean' }));
+      }
+      term.isFavorite = update.isFavorite;
+    } else {
+      term.term = update.term;
+      term.definition = update.definition;
+      if ('image' in update) term.image = update.image;
+    }
     targetModule.updatedAt = new Date().toISOString();
     return res.end(JSON.stringify(term));
+  }
+  const moduleRoute = url.pathname.match(/^\/dictcards\/(inline-[^/]+)$/);
+  if (moduleRoute && req.method === 'PATCH') {
+    const update = await readJson(req, res);
+    if (!update) return;
+    const targetModule = getEditableModule(moduleRoute[1]);
+    if (update.terms) {
+      const existing = new Map(targetModule.terms.map(term => [term.id, term]));
+      const ids = update.terms.filter(term => term.id).map(term => term.id);
+      if (new Set(ids).size !== ids.length || ids.some(id => !existing.has(id))) {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ message: 'Invalid term ids' }));
+      }
+      targetModule.terms = update.terms.map((term, position) => ({
+        ...(term.id ? existing.get(term.id) : { id: `term-${randomUUID()}`, isFavorite: false }),
+        term: term.term,
+        definition: term.definition,
+        image: term.image ?? null,
+        position,
+      }));
+      targetModule.termCount = targetModule.terms.length;
+    }
+    if ('title' in update) targetModule.title = update.title;
+    if ('description' in update) targetModule.description = update.description;
+    targetModule.updatedAt = new Date().toISOString();
+    return res.end(JSON.stringify(targetModule));
   }
   if (url.pathname.startsWith('/dictionary')) {
     return res.end(JSON.stringify({ word: 'test', definitions: [], ipa: {}, audio: {}, cached: true }));

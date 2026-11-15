@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import StudyScope, { StudyModuleLink } from "./StudyScope";
+import { getStudySessionId, getStudyTermsRevision } from "@/lib/study-scope";
 import {
   useEffect,
   useMemo,
@@ -34,13 +36,27 @@ interface SpellExerciseProps {
   moduleId: string;
   moduleTitle: string;
   terms: Term[];
+  starredOnly?: boolean;
 }
 
-export default function SpellExercise({
+export default function SpellExercise(props: SpellExerciseProps) {
+  const starredOnly = props.starredOnly ?? false;
+  return (
+    <StudyScope moduleId={props.moduleId} moduleTitle={props.moduleTitle} starredOnly={starredOnly} termCount={props.terms.length}>
+      <SpellExerciseContent key={`${getStudySessionId(props.moduleId, starredOnly)}:${getStudyTermsRevision(props.terms)}`} {...props} />
+    </StudyScope>
+  );
+}
+
+function SpellExerciseContent({
   moduleId,
   moduleTitle,
   terms,
+  starredOnly = false,
 }: SpellExerciseProps) {
+  const sessionId = getStudySessionId(moduleId, starredOnly);
+  // The parent remounts on content/scope changes; metadata refreshes keep this session.
+  const [sessionTerms] = useState(terms);
   const [state, setState] = useState<SpellExerciseState | null>(null);
   const [answer, setAnswer] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -50,20 +66,20 @@ export default function SpellExercise({
   );
 
   useEffect(() => {
-    if (terms.length === 0) {
+    if (sessionTerms.length === 0) {
       return;
     }
 
-    const restoredState = loadSpellSession(sessionStorage, moduleId, terms);
+    const restoredState = loadSpellSession(sessionStorage, sessionId, sessionTerms);
     setAnswer(restoredState?.feedback?.submittedAnswer ?? "");
-    setState(restoredState ?? createInitialSpellState(terms));
-  }, [moduleId, terms]);
+    setState(restoredState ?? createInitialSpellState(sessionTerms));
+  }, [sessionId, sessionTerms]);
 
   useEffect(() => {
     if (state) {
-      saveSpellSession(sessionStorage, moduleId, terms, state);
+      saveSpellSession(sessionStorage, sessionId, sessionTerms, state);
     }
-  }, [moduleId, state, terms]);
+  }, [sessionId, state, sessionTerms]);
 
   useEffect(() => {
     if (
@@ -157,9 +173,9 @@ export default function SpellExercise({
   };
 
   const handleRestart = () => {
-    clearSpellSession(sessionStorage, moduleId);
+    clearSpellSession(sessionStorage, sessionId);
     setAnswer("");
-    setState(createInitialSpellState(terms));
+    setState(createInitialSpellState(sessionTerms));
   };
 
   return (
@@ -232,13 +248,13 @@ function SpellSidebar({
 
   return (
     <aside className="study-status min-w-0 xl:sticky xl:top-[calc(var(--app-header-height)+1.25rem)] xl:self-start">
-      <Link
-        href={`/module/${moduleId}`}
+      <StudyModuleLink
+        moduleId={moduleId}
         className="btn btn-ghost mb-4 justify-start gap-2 px-2 text-[var(--app-text-strong)]"
       >
         <span aria-hidden="true">←</span>
         Назад к модулю
-      </Link>
+      </StudyModuleLink>
 
       <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-panel)] p-4 shadow-sm sm:p-5">
         <div className="mb-5 flex items-center gap-3 border-b border-[var(--app-divider)] pb-4">
@@ -562,9 +578,9 @@ function SpellSummary({
           <button type="button" className="btn btn-primary" onClick={onRestart}>
             Пройти заново
           </button>
-          <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </section>
 
@@ -651,9 +667,9 @@ function EmptySpellExercise({
           <Link href={`/module/${moduleId}/edit`} className="btn btn-primary">
             Добавить термины
           </Link>
-          <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </section>
     </div>

@@ -219,6 +219,27 @@ export async function updateTerm(
   return { ...saved, image: saved.image ?? undefined };
 }
 
+export async function setTermFavorite(
+  moduleId: string,
+  termId: string,
+  isFavorite: boolean,
+  options: RequestOptions = {},
+): Promise<Term> {
+  const res = await apiFetch(
+    `/dictcards/${encodeURIComponent(moduleId)}/terms/${encodeURIComponent(termId)}/favorite`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isFavorite }),
+    },
+    options.token,
+  );
+
+  if (!res.ok) throw new Error("Failed to update favorite");
+  const saved = await res.json();
+  return { ...saved, image: saved.image ?? undefined };
+}
+
 export async function lookupDictionary(
   word: string,
   options: RequestOptions & { source?: DictionarySourcePreference } = {},

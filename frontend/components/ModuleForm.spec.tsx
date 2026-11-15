@@ -125,8 +125,8 @@ describe("ModuleForm dictionary definitions without audio", () => {
           title: "Vocabulary",
           description: "",
           terms: [
-            { term: "apple", definition, image: undefined },
-            { term: "book", definition: "My own definition", image: undefined },
+            { ...(mode === "edit" ? { id: "term-1" } : {}), term: "apple", definition, image: undefined },
+            { ...(mode === "edit" ? { id: "term-2" } : {}), term: "book", definition: "My own definition", image: undefined },
           ],
         };
         await waitFor(() => {

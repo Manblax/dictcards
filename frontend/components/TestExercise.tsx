@@ -3,6 +3,8 @@
 import { usePronunciation } from "@/hooks/usePronunciation";
 
 import Link from "next/link";
+import StudyScope, { StudyModuleLink } from "./StudyScope";
+import { getStudySessionId, getStudyTermsRevision } from "@/lib/study-scope";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -32,13 +34,27 @@ interface TestExerciseProps {
   moduleId: string;
   moduleTitle: string;
   terms: Term[];
+  starredOnly?: boolean;
 }
 
-export default function TestExercise({
+export default function TestExercise(props: TestExerciseProps) {
+  const starredOnly = props.starredOnly ?? false;
+  return (
+    <StudyScope moduleId={props.moduleId} moduleTitle={props.moduleTitle} starredOnly={starredOnly} termCount={props.terms.length}>
+      <TestExerciseContent key={`${getStudySessionId(props.moduleId, starredOnly)}:${getStudyTermsRevision(props.terms)}`} {...props} />
+    </StudyScope>
+  );
+}
+
+function TestExerciseContent({
   moduleId,
   moduleTitle,
   terms,
+  starredOnly = false,
 }: TestExerciseProps) {
+  const sessionId = getStudySessionId(moduleId, starredOnly);
+  // The parent remounts on content/scope changes; metadata refreshes keep this session.
+  const [sessionTerms] = useState(terms);
   const [ready, setReady] = useState(false);
   const [state, setState] = useState<TestExerciseState | null>(null);
   const [settings, setSettings] = useState<TestSettings>(() =>
@@ -50,18 +66,18 @@ export default function TestExercise({
   );
 
   useEffect(() => {
-    if (terms.length > 0) {
-      setState(loadTestSession(sessionStorage, moduleId, terms));
-      setSettings(createDefaultTestSettings(terms));
+    if (sessionTerms.length > 0) {
+      setState(loadTestSession(sessionStorage, sessionId, sessionTerms));
+      setSettings(createDefaultTestSettings(sessionTerms));
     }
     setReady(true);
-  }, [moduleId, terms]);
+  }, [sessionId, sessionTerms]);
 
   useEffect(() => {
     if (state) {
-      saveTestSession(sessionStorage, moduleId, terms, state);
+      saveTestSession(sessionStorage, sessionId, sessionTerms, state);
     }
-  }, [moduleId, state, terms]);
+  }, [sessionId, state, sessionTerms]);
 
   if (terms.length === 0) {
     return <EmptyTestExercise moduleId={moduleId} moduleTitle={moduleTitle} />;
@@ -100,13 +116,13 @@ export default function TestExercise({
       return;
     }
 
-    clearTestSession(sessionStorage, moduleId);
+    clearTestSession(sessionStorage, sessionId);
     setState(createTestExerciseState(terms, state.settings));
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const createNewTest = () => {
-    clearTestSession(sessionStorage, moduleId);
+    clearTestSession(sessionStorage, sessionId);
     setState(null);
     setSettings(createDefaultTestSettings(terms));
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -177,13 +193,13 @@ function TestSetup({
   return (
     <div className="test-setup mobile-study-page page-container px-4 py-6 sm:px-6 sm:py-10">
       <div className="mx-auto max-w-3xl">
-        <Link
-          href={`/module/${moduleId}`}
+        <StudyModuleLink
+          moduleId={moduleId}
           className="btn btn-ghost mb-4 gap-2 px-2 text-[var(--app-text-strong)]"
         >
           <span aria-hidden="true">←</span>
           Назад к модулю
-        </Link>
+        </StudyModuleLink>
 
         <section className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-panel)] p-5 shadow-lg sm:p-8">
           <div className="mb-8 flex items-start justify-between gap-5">
@@ -428,13 +444,13 @@ function TestHeader({
   return (
     <header className="sticky top-[var(--app-header-height)] z-30 border-b border-[var(--app-border)] bg-base-100/95 shadow-sm backdrop-blur">
       <div className="page-container grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 sm:px-6">
-        <Link
-          href={`/module/${moduleId}`}
+        <StudyModuleLink
+          moduleId={moduleId}
           className="btn btn-circle btn-ghost text-[var(--app-text-strong)]"
           aria-label="Закрыть test и вернуться к модулю"
         >
           <CloseIcon />
-        </Link>
+        </StudyModuleLink>
         <div className="min-w-0 text-center">
           <p className="font-bold text-[var(--app-text-strong)]">
             {answered} / {total}
@@ -799,13 +815,13 @@ function TestResults({
     <div className="mobile-study-page page-container px-4 py-5 sm:px-6 sm:py-8">
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-5 xl:grid-cols-[14rem_minmax(0,1fr)] xl:gap-8">
         <aside className="min-w-0 xl:sticky xl:top-[calc(var(--app-header-height)+1.25rem)] xl:self-start">
-          <Link
-            href={`/module/${moduleId}`}
+          <StudyModuleLink
+            moduleId={moduleId}
             className="btn btn-ghost mb-4 justify-start gap-2 px-2 text-[var(--app-text-strong)]"
           >
             <span aria-hidden="true">←</span>
             Назад к модулю
-          </Link>
+          </StudyModuleLink>
           <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-panel)] p-4 shadow-sm">
             <p className="font-bold text-[var(--app-text-strong)]">test</p>
             <p className="mt-1 truncate text-sm text-[var(--app-text-muted)]" title={moduleTitle}>
@@ -1026,9 +1042,9 @@ function EmptyTestExercise({
           <Link href={`/module/${moduleId}/edit`} className="btn btn-primary">
             Добавить термины
           </Link>
-          <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </section>
     </div>

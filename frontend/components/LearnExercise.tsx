@@ -3,6 +3,8 @@
 import { usePronunciation } from "@/hooks/usePronunciation";
 
 import Link from "next/link";
+import StudyScope, { StudyModuleLink } from "./StudyScope";
+import { getStudySessionId, getStudyTermsRevision } from "@/lib/study-scope";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -30,13 +32,27 @@ interface LearnExerciseProps {
   moduleId: string;
   moduleTitle: string;
   terms: Term[];
+  starredOnly?: boolean;
 }
 
-export default function LearnExercise({
+export default function LearnExercise(props: LearnExerciseProps) {
+  const starredOnly = props.starredOnly ?? false;
+  return (
+    <StudyScope moduleId={props.moduleId} moduleTitle={props.moduleTitle} starredOnly={starredOnly} termCount={props.terms.length}>
+      <LearnExerciseContent key={`${getStudySessionId(props.moduleId, starredOnly)}:${getStudyTermsRevision(props.terms)}`} {...props} />
+    </StudyScope>
+  );
+}
+
+function LearnExerciseContent({
   moduleId,
   moduleTitle,
   terms,
+  starredOnly = false,
 }: LearnExerciseProps) {
+  const sessionId = getStudySessionId(moduleId, starredOnly);
+  // The parent remounts on content/scope changes; metadata refreshes keep this session.
+  const [sessionTerms] = useState(terms);
   const [state, setState] = useState<LearnExerciseState | null>(null);
   const [answer, setAnswer] = useState("");
   const [hintVisible, setHintVisible] = useState(false);
@@ -47,21 +63,21 @@ export default function LearnExercise({
   );
 
   useEffect(() => {
-    if (terms.length === 0) {
+    if (sessionTerms.length === 0) {
       return;
     }
 
     setState(
-      loadLearnSession(sessionStorage, moduleId, terms) ??
-        createInitialLearnState(terms),
+      loadLearnSession(sessionStorage, sessionId, sessionTerms) ??
+        createInitialLearnState(sessionTerms),
     );
-  }, [moduleId, terms]);
+  }, [sessionId, sessionTerms]);
 
   useEffect(() => {
     if (state) {
-      saveLearnSession(sessionStorage, moduleId, terms, state);
+      saveLearnSession(sessionStorage, sessionId, sessionTerms, state);
     }
-  }, [moduleId, state, terms]);
+  }, [sessionId, state, sessionTerms]);
 
   useEffect(() => {
     setAnswer("");
@@ -180,10 +196,10 @@ export default function LearnExercise({
   };
 
   const handleRestart = () => {
-    clearLearnSession(sessionStorage, moduleId);
+    clearLearnSession(sessionStorage, sessionId);
     setAnswer("");
     setHintVisible(false);
-    setState(createInitialLearnState(terms));
+    setState(createInitialLearnState(sessionTerms));
   };
 
   return (
@@ -247,13 +263,13 @@ function LearnHeader({
   return (
     <header className="learn-header mb-6 sm:mb-8">
       <div className="mb-4 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
-        <Link
-          href={`/module/${moduleId}`}
+        <StudyModuleLink
+          moduleId={moduleId}
           className="btn btn-circle btn-ghost text-[var(--app-text-strong)]"
           aria-label="Закрыть learn и вернуться к модулю"
         >
           <CloseIcon />
-        </Link>
+        </StudyModuleLink>
         <div className="min-w-0">
           <p className="font-bold text-[var(--app-text-strong)]">learn</p>
           <p
@@ -657,9 +673,9 @@ function LearnCheckpoint({
       )}
 
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+        <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
           Назад к модулю
-        </Link>
+        </StudyModuleLink>
         <button
           type="button"
           className="btn btn-primary sm:min-w-40"
@@ -696,9 +712,9 @@ function EmptyLearnExercise({
           <Link href={`/module/${moduleId}/edit`} className="btn btn-primary">
             Добавить термины
           </Link>
-          <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </section>
     </div>

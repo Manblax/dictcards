@@ -4,6 +4,8 @@ import { DictcardsService } from './dictcards.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { JwtUser } from '../auth/interfaces/jwt-user.interface';
 import { UpdateTermDto } from './dto/update-term.dto';
+import { UpdateTermFavoriteDto } from './dto/update-term-favorite.dto';
+import { UpdateDictcardDto } from './dto/update-dictcard.dto';
 
 describe('DictcardsService', () => {
   let service: DictcardsService;
@@ -17,7 +19,7 @@ describe('DictcardsService', () => {
   };
   let transaction: {
     module: { findFirst: jest.Mock; update: jest.Mock };
-    term: { findFirst: jest.Mock; update: jest.Mock };
+    term: { findFirst: jest.Mock; findMany: jest.Mock; update: jest.Mock; deleteMany: jest.Mock; createMany: jest.Mock };
   };
 
   const user: JwtUser = {
@@ -28,7 +30,7 @@ describe('DictcardsService', () => {
   beforeEach(async () => {
     transaction = {
       module: { findFirst: jest.fn(), update: jest.fn() },
-      term: { findFirst: jest.fn(), update: jest.fn() },
+      term: { findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), deleteMany: jest.fn(), createMany: jest.fn() },
     };
     prisma = {
       module: {
@@ -161,6 +163,118 @@ describe('DictcardsService', () => {
         },
       },
     });
+  });
+
+  describe('update module terms', () => {
+    const existing = [
+      { id: 'term-1', term: 'one', definition: 'first', image: null, position: 0 },
+      { id: 'term-2', term: 'two', definition: 'second', image: '/two.png', position: 1 },
+    ];
+
+    beforeEach(() => {
+      transaction.module.findFirst.mockResolvedValue({ id: 'module-1' });
+      transaction.term.findMany.mockResolvedValue(existing);
+    });
+
+    it('retains existing IDs while updating content/order, deleting omitted terms, and creating new ones', async () => {
+      await service.update(user, 'module-1', { terms: [
+        { id: 'term-2', term: 'two', definition: 'updated second' },
+        { id: 'term-1', term: 'one', definition: 'first' },
+        { term: 'new', definition: 'new definition' },
+      ] });
+
+      expect(transaction.term.findMany).toHaveBeenCalledWith({
+        where: { moduleId: 'module-1', id: { in: ['term-2', 'term-1'] } },
+        select: { id: true, term: true, definition: true, image: true, position: true },
+      });
+      expect(transaction.term.deleteMany).toHaveBeenCalledWith({
+        where: { moduleId: 'module-1', id: { notIn: ['term-2', 'term-1'] } },
+      });
+      expect(transaction.term.update).toHaveBeenNthCalledWith(1, {
+        where: { id: 'term-2', moduleId: 'module-1' },
+        data: { term: 'two', definition: 'updated second', image: undefined, position: 0 },
+      });
+      expect(transaction.term.update).toHaveBeenNthCalledWith(2, {
+        where: { id: 'term-1', moduleId: 'module-1' },
+        data: { term: 'one', definition: 'first', image: undefined, position: 1 },
+      });
+      expect(transaction.term.createMany).toHaveBeenCalledWith({ data: [
+        { term: 'new', definition: 'new definition', image: undefined, moduleId: 'module-1', position: 2 },
+      ] });
+      expect(transaction.module.update).toHaveBeenCalledWith({
+        where: { id: 'module-1' }, data: { title: undefined, description: undefined, termCount: 3 },
+      });
+    });
+
+    it('does not rewrite retained cards whose content and position are unchanged', async () => {
+      await service.update(user, 'module-1', { title: 'Renamed', terms: existing });
+      expect(transaction.term.update).not.toHaveBeenCalled();
+      expect(transaction.term.createMany).not.toHaveBeenCalled();
+    });
+
+    it('does not change terms during metadata-only saves', async () => {
+      await service.update(user, 'module-1', { title: 'Renamed' });
+      expect(transaction.term.findMany).not.toHaveBeenCalled();
+      expect(transaction.term.deleteMany).not.toHaveBeenCalled();
+      expect(transaction.term.update).not.toHaveBeenCalled();
+      expect(transaction.term.createMany).not.toHaveBeenCalled();
+    });
+
+    it.each([{ terms: [] }, { terms: [{ term: 'replacement', definition: '' }] }])('keeps legacy ID-less replacement behavior: $terms', async ({ terms }) => {
+      await service.update(user, 'module-1', { terms });
+      expect(transaction.term.findMany).not.toHaveBeenCalled();
+      expect(transaction.term.deleteMany).toHaveBeenCalledWith({ where: { moduleId: 'module-1' } });
+      expect(transaction.term.update).not.toHaveBeenCalled();
+      expect(transaction.term.createMany).toHaveBeenCalledTimes(terms.length ? 1 : 0);
+    });
+
+    it.each([
+      [{ id: '', term: 'one', definition: '' }],
+      [{ id: null, term: 'one', definition: '' }],
+      [{ id: 123, term: 'one', definition: '' }],
+      [{ id: 'same', term: 'one', definition: '' }, { id: 'same', term: 'two', definition: '' }],
+      'invalid-list',
+    ].map((terms) => ({ terms })))('rejects invalid or duplicate existing IDs before any transaction: $terms', async ({ terms }) => {
+      await expect(service.update(user, 'module-1', { terms } as UpdateDictcardDto))
+        .rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects unknown or foreign existing IDs before any write', async () => {
+      transaction.term.findMany.mockResolvedValue([]);
+      await expect(service.update(user, 'module-1', { terms: [{ id: 'foreign', term: 'word', definition: '' }] }))
+        .rejects.toBeInstanceOf(BadRequestException);
+      expect(transaction.module.update).not.toHaveBeenCalled();
+      expect(transaction.term.deleteMany).not.toHaveBeenCalled();
+      expect(transaction.term.update).not.toHaveBeenCalled();
+      expect(transaction.term.createMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('updateTermFavorite', () => {
+    beforeEach(() => {
+      transaction.module.findFirst.mockResolvedValue({ id: 'module-1' });
+      transaction.term.findFirst.mockResolvedValue({ id: 'term-1' });
+    });
+
+    it.each([true, false])('updates only favorite state to %p and touches the module', async (isFavorite) => {
+      const data = { isFavorite, term: 'ignored', id: 'ignored', image: 'ignored' };
+      await service.updateTermFavorite(user, 'module-1', 'term-1', data);
+      expect(transaction.term.update).toHaveBeenCalledWith({
+        where: { id: 'term-1', moduleId: 'module-1' }, data: { isFavorite },
+      });
+      expect(transaction.module.update).toHaveBeenCalledWith({
+        where: { id: 'module-1' }, data: { updatedAt: expect.any(Date) },
+      });
+    });
+
+    it.each([null, [], {}, { isFavorite: 'true' }, { isFavorite: 1 }, { isFavorite: null }].map((value) => ({ value })))(
+      'rejects non-boolean favorite updates before writing: $value', async ({ value }) => {
+        await expect(service.updateTermFavorite(user, 'module-1', 'term-1', value as UpdateTermFavoriteDto))
+          .rejects.toBeInstanceOf(BadRequestException);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('updateTerm', () => {

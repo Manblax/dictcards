@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import StudyScope, { StudyModuleLink } from "./StudyScope";
+import { getStudySessionId, getStudyTermsRevision } from "@/lib/study-scope";
 import {
   useCallback,
   useEffect,
@@ -29,15 +31,29 @@ interface CardExerciseProps {
   moduleId: string;
   moduleTitle: string;
   terms: Term[];
+  starredOnly?: boolean;
 }
 
 type CardSide = "term" | "definition";
 
-export default function CardExercise({
+export default function CardExercise(props: CardExerciseProps) {
+  const starredOnly = props.starredOnly ?? false;
+  return (
+    <StudyScope moduleId={props.moduleId} moduleTitle={props.moduleTitle} starredOnly={starredOnly} termCount={props.terms.length}>
+      <CardExerciseContent key={`${getStudySessionId(props.moduleId, starredOnly)}:${getStudyTermsRevision(props.terms)}`} {...props} />
+    </StudyScope>
+  );
+}
+
+function CardExerciseContent({
   moduleId,
   moduleTitle,
   terms,
+  starredOnly = false,
 }: CardExerciseProps) {
+  const sessionId = getStudySessionId(moduleId, starredOnly);
+  // The parent remounts on content/scope changes; metadata refreshes keep this session.
+  const [sessionTerms] = useState(terms);
   const [state, setState] = useState<CardExerciseState | null>(null);
   const [side, setSide] = useState<CardSide>("term");
   const [hintVisible, setHintVisible] = useState(false);
@@ -49,21 +65,21 @@ export default function CardExercise({
   );
 
   useEffect(() => {
-    if (terms.length === 0) {
+    if (sessionTerms.length === 0) {
       return;
     }
 
     setState(
-      loadCardSession(sessionStorage, moduleId, terms) ??
-        createInitialCardState(terms),
+      loadCardSession(sessionStorage, sessionId, sessionTerms) ??
+        createInitialCardState(sessionTerms),
     );
-  }, [moduleId, terms]);
+  }, [sessionId, sessionTerms]);
 
   useEffect(() => {
     if (state) {
-      saveCardSession(sessionStorage, moduleId, terms, state);
+      saveCardSession(sessionStorage, sessionId, sessionTerms, state);
     }
-  }, [moduleId, state, terms]);
+  }, [sessionId, state, sessionTerms]);
 
   useEffect(() => {
     setSide("term");
@@ -152,10 +168,10 @@ export default function CardExercise({
   }
 
   const restart = () => {
-    clearCardSession(sessionStorage, moduleId);
+    clearCardSession(sessionStorage, sessionId);
     setSide("term");
     setHintVisible(false);
-    setState(createInitialCardState(terms));
+    setState(createInitialCardState(sessionTerms));
   };
 
   const shuffle = () => {
@@ -247,14 +263,14 @@ function CardExerciseHeader({
   return (
     <header className="card-header mb-5 sm:mb-7">
       <div className="mb-4 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
-        <Link
-          href={`/module/${moduleId}`}
+        <StudyModuleLink
+          moduleId={moduleId}
           className="btn btn-circle btn-ghost text-[var(--app-text-strong)]"
           aria-label="Назад к модулю"
           title="Назад к модулю"
         >
           <BackIcon />
-        </Link>
+        </StudyModuleLink>
 
         <div className="min-w-0 text-center">
           <p className="font-bold text-[var(--app-text-strong)]">
@@ -618,9 +634,9 @@ function CardSummary({
           <button type="button" className="btn btn-ghost" onClick={onUndo}>
             Отменить последний ответ
           </button>
-          <Link href={`/module/${moduleId}`} className="btn btn-outline">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-outline">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </div>
     </section>
@@ -667,9 +683,9 @@ function EmptyCardExercise({
           <Link href={`/module/${moduleId}/edit`} className="btn btn-primary">
             Добавить термины
           </Link>
-          <Link href={`/module/${moduleId}`} className="btn btn-ghost">
+          <StudyModuleLink moduleId={moduleId} className="btn btn-ghost">
             Вернуться к модулю
-          </Link>
+          </StudyModuleLink>
         </div>
       </section>
     </div>

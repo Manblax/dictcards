@@ -8,14 +8,15 @@ import { PrismaService } from '../prisma/prisma.service';
 import { DictcardsController } from './dictcards.controller';
 import { DictcardsService } from './dictcards.service';
 
-describe('single-term editing HTTP endpoint', () => {
+describe('dictcard term HTTP endpoints', () => {
   let app: INestApplication;
   let token: string;
   let modules: ReturnType<typeof moduleFixtures>;
   let terms: ReturnType<typeof termFixtures>;
+  let nextTermId: number;
   const prisma = {
     module: { findFirst: jest.fn(), update: jest.fn() },
-    term: { findFirst: jest.fn(), update: jest.fn() },
+    term: { findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
     $transaction: jest.fn(),
   };
   const route = '/dictcards/module-1/terms/term-1';
@@ -42,31 +43,49 @@ describe('single-term editing HTTP endpoint', () => {
     jest.clearAllMocks();
     modules = moduleFixtures();
     terms = termFixtures();
+    nextTermId = 0;
     // Only persistence is replaced. Requests pass through Nest routing, the
     // real JWT strategy/guard, controller, validation, and service logic.
-    prisma.module.findFirst.mockImplementation(async ({ where }) => {
+    prisma.module.findFirst.mockImplementation(async ({ where, include }) => {
       const module = modules.find((candidate) => candidate.id === where.id &&
         where.OR.some((owner: { userId: string | null; author?: string }) =>
           candidate.userId === owner.userId &&
           (owner.author === undefined || candidate.author === owner.author)));
-      return module ? { id: module.id } : null;
+      if (!module) return null;
+      return include?.terms ? {
+        ...module,
+        terms: terms.filter((term) => term.moduleId === module.id).sort((a, b) => a.position - b.position),
+      } : { id: module.id };
     });
     prisma.term.findFirst.mockImplementation(async ({ where }) => {
       const term = terms.find((candidate) =>
         candidate.id === where.id && candidate.moduleId === where.moduleId);
       return term ? { id: term.id } : null;
     });
+    prisma.term.findMany.mockImplementation(async ({ where }) => terms.filter((term) =>
+      term.moduleId === where.moduleId && where.id.in.includes(term.id)).map((term) => ({ ...term })));
     prisma.term.update.mockImplementation(async ({ where, data }) => {
       const term = terms.find((candidate) =>
         candidate.id === where.id && candidate.moduleId === where.moduleId);
       if (!term) throw new Error('Term missing from test store');
-      Object.assign(term, data, { updatedAt: new Date() });
+      Object.assign(term, definedFields(data), { updatedAt: new Date() });
       return { ...term };
+    });
+    prisma.term.deleteMany.mockImplementation(async ({ where }) => {
+      const before = terms.length;
+      terms = terms.filter((term) => term.moduleId !== where.moduleId || where.id?.notIn?.includes(term.id));
+      return { count: before - terms.length };
+    });
+    prisma.term.createMany.mockImplementation(async ({ data }) => {
+      for (const value of data) {
+        terms.push({ id: `created-${++nextTermId}`, image: null, isFavorite: false, updatedAt: new Date(), ...definedFields(value) } as ReturnType<typeof termFixtures>[number]);
+      }
+      return { count: data.length };
     });
     prisma.module.update.mockImplementation(async ({ where, data }) => {
       const module = modules.find((candidate) => candidate.id === where.id);
       if (!module) throw new Error('Module missing from test store');
-      Object.assign(module, data);
+      Object.assign(module, definedFields(data));
       return { ...module };
     });
     prisma.$transaction.mockImplementation(async (callback) => callback(prisma));
@@ -163,7 +182,112 @@ describe('single-term editing HTTP endpoint', () => {
       .expect(200);
     expect(terms[0]).toMatchObject(draft);
   });
+
+  describe('favorites', () => {
+    it.each([undefined, 'invalid-token'])('requires authentication for favorite updates (%p)', async (authorization) => {
+      const pending = request(app.getHttpServer()).patch(`${route}/favorite`).send({ isFavorite: false });
+      if (authorization) pending.set('Authorization', `Bearer ${authorization}`);
+      await pending.expect(401);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('persists favorite=%p without changing text, images, siblings, IDs, or count', async (isFavorite) => {
+      const before = structuredClone({ modules, terms });
+      const response = await request(app.getHttpServer())
+        .patch(`${route}/favorite`).set('Authorization', `Bearer ${token}`)
+        .send({ isFavorite, term: 'ignored', definition: 'ignored', image: null, position: 99 })
+        .expect(200);
+      expect(response.body).toMatchObject({ ...before.terms[0], updatedAt: expect.any(String), isFavorite });
+      expect(terms[0]).toEqual({ ...before.terms[0], updatedAt: expect.any(Date), isFavorite });
+      expect(terms.slice(1)).toEqual(before.terms.slice(1));
+      expect(modules[0]).toEqual({ ...before.modules[0], updatedAt: expect.any(Date) });
+      expect(modules[1]).toEqual(before.modules[1]);
+      const reloaded = await request(app.getHttpServer()).get('/dictcards/module-1')
+        .set('Authorization', `Bearer ${token}`).expect(200);
+      expect(reloaded.body.terms.find((term: { id: string }) => term.id === 'term-1').isFavorite).toBe(isFavorite);
+    });
+
+    it.each([
+      '/dictcards/module-2/terms/term-3/favorite',
+      '/dictcards/module-1/terms/term-3/favorite',
+      '/dictcards/module-1/terms/missing/favorite',
+    ])('rejects inaccessible or unrelated terms: %s', async (path) => {
+      const before = structuredClone({ modules, terms });
+      await request(app.getHttpServer()).patch(path).set('Authorization', `Bearer ${token}`)
+        .send({ isFavorite: true }).expect(404);
+      expect({ modules, terms }).toEqual(before);
+      expect(prisma.term.update).not.toHaveBeenCalled();
+    });
+
+    it.each([{}, [], { isFavorite: 'true' }, { isFavorite: 1 }, { isFavorite: null }].map((body) => ({ body })))(
+      'rejects non-boolean favorite payloads: $body', async ({ body }) => {
+        await request(app.getHttpServer()).patch(`${route}/favorite`).set('Authorization', `Bearer ${token}`)
+          .send(body).expect(400);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('whole-module editing', () => {
+    it('preserves IDs/favorites when editing and reordering cards, while creating new cards unstarred', async () => {
+      const otherTerm = { ...terms[2] };
+      await request(app.getHttpServer()).patch('/dictcards/module-1').set('Authorization', `Bearer ${token}`)
+        .send({ title: 'Edited module', terms: [
+          { id: 'term-2', term: 'bore', definition: 'Second first', isFavorite: true },
+          { id: 'term-1', term: 'hedge edited', definition: 'First second', isFavorite: false },
+          { term: 'new', definition: 'New card', isFavorite: true },
+        ] }).expect(200);
+
+      const reloaded = await request(app.getHttpServer()).get('/dictcards/module-1')
+        .set('Authorization', `Bearer ${token}`).expect(200);
+      expect(reloaded.body).toMatchObject({ title: 'Edited module', termCount: 3 });
+      expect(reloaded.body.terms).toEqual([
+        expect.objectContaining({ id: 'term-2', definition: 'Second first', position: 0, isFavorite: false }),
+        expect.objectContaining({ id: 'term-1', term: 'hedge edited', position: 1, image: '/uploads/existing.png', isFavorite: true }),
+        expect.objectContaining({ id: 'created-1', term: 'new', position: 2, isFavorite: false }),
+      ]);
+      expect(terms.find((term) => term.id === 'term-3')).toEqual(otherTerm);
+    });
+
+    it('deletes omitted cards while retaining the selected existing card and its favorite', async () => {
+      await request(app.getHttpServer()).patch('/dictcards/module-1').set('Authorization', `Bearer ${token}`)
+        .send({ terms: [{ id: 'term-1', term: 'hedge', definition: 'A row of bushes' }] }).expect(200);
+      expect(terms.map((term) => term.id)).toEqual(['term-1', 'term-3']);
+      expect(terms[0].isFavorite).toBe(true);
+      expect(modules[0].termCount).toBe(1);
+    });
+
+    it('keeps legacy ID-less replacement requests compatible', async () => {
+      await request(app.getHttpServer()).patch('/dictcards/module-1').set('Authorization', `Bearer ${token}`)
+        .send({ terms: [{ term: 'replacement', definition: '' }] }).expect(200);
+      expect(terms.filter((term) => term.moduleId === 'module-1')).toEqual([
+        expect.objectContaining({ id: 'created-1', term: 'replacement', position: 0, isFavorite: false }),
+      ]);
+      expect(terms.some((term) => term.id === 'term-3')).toBe(true);
+    });
+
+    it.each([
+      [{ id: 'term-3', term: 'foreign', definition: '' }],
+      [{ id: 'missing', term: 'missing', definition: '' }],
+      [{ id: '', term: 'empty', definition: '' }],
+      [{ id: 7, term: 'wrong type', definition: '' }],
+      [{ id: 'term-1', term: 'first', definition: '' }, { id: 'term-1', term: 'duplicate', definition: '' }],
+    ].map((bodyTerms) => ({ bodyTerms })))('rejects invalid, foreign, or duplicate IDs before any write: $bodyTerms', async ({ bodyTerms }) => {
+      const before = structuredClone({ modules, terms });
+      await request(app.getHttpServer()).patch('/dictcards/module-1').set('Authorization', `Bearer ${token}`)
+        .send({ title: 'Must not change', terms: bodyTerms }).expect(400);
+      expect({ modules, terms }).toEqual(before);
+      expect(prisma.module.update).not.toHaveBeenCalled();
+      expect(prisma.term.update).not.toHaveBeenCalled();
+      expect(prisma.term.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.term.createMany).not.toHaveBeenCalled();
+    });
+  });
 });
+
+function definedFields(data: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
+}
 
 function moduleFixtures() {
   return [

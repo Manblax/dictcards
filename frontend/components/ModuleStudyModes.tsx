@@ -1,41 +1,39 @@
 import Link from "next/link";
+import { getStudyHref } from "@/lib/study-scope";
 
 interface ModuleStudyModesProps {
   moduleId: string;
+  starredOnly?: boolean;
+  disabled?: boolean;
 }
 
 const secondaryButtonClass =
   "btn btn-outline gap-2 border-neutral/30 px-5 text-neutral-content hover:border-neutral/30 hover:bg-neutral/20 hover:text-[var(--app-text-strong)] sm:px-6";
 
-export default function ModuleStudyModes({ moduleId }: ModuleStudyModesProps) {
+export default function ModuleStudyModes({ moduleId, starredOnly = false, disabled = false }: ModuleStudyModesProps) {
+  const modes = [
+    { mode: "card", Icon: CardsIcon },
+    { mode: "learn", Icon: BookIcon },
+    { mode: "test", Icon: TestIcon },
+    { mode: "write", Icon: WriteIcon },
+    { mode: "spell", Icon: SpellIcon },
+  ];
   return (
     <div className="study-modes mb-8 grid grid-cols-2 gap-3 sm:grid-cols-2 xl:flex xl:flex-wrap">
-      <Link
-        href={`/module/${moduleId}/card`}
-        className="btn btn-primary gap-2 px-5 sm:px-6"
-      >
-        <CardsIcon />
-        card
-      </Link>
-      <Link
-        href={`/module/${moduleId}/learn`}
-        className={secondaryButtonClass}
-      >
-        <BookIcon />
-        learn
-      </Link>
-      <Link href={`/module/${moduleId}/test`} className={secondaryButtonClass}>
-        <TestIcon />
-        test
-      </Link>
-      <Link href={`/module/${moduleId}/write`} className={secondaryButtonClass}>
-        <WriteIcon />
-        write
-      </Link>
-      <Link href={`/module/${moduleId}/spell`} className={secondaryButtonClass}>
-        <SpellIcon />
-        spell
-      </Link>
+      {modes.map(({ mode, Icon }) => {
+        const className = mode === "card"
+          ? "btn btn-primary gap-2 px-5 sm:px-6"
+          : secondaryButtonClass;
+        return disabled ? (
+          <span key={mode} role="link" aria-disabled="true" className={`${className} btn-disabled`}>
+            <Icon />{mode}
+          </span>
+        ) : (
+          <Link key={mode} href={getStudyHref(moduleId, starredOnly, mode)} className={className}>
+            <Icon />{mode}
+          </Link>
+        );
+      })}
     </div>
   );
 }
