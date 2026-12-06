@@ -81,7 +81,8 @@ the backend, dictionary lookups, and previously cached speech remain available.
 
 The VPS also supports `GOOGLE_TTS_API_KEY`. When set, the backend passes it to
 `TextToSpeechClient`; otherwise it continues to use ADC. The current VPS uses
-an API key restricted to `texttospeech.googleapis.com` and its public IPv4.
+an API key restricted to `texttospeech.googleapis.com` and its public IPv4
+(`85.198.103.98`).
 This does not require copying personal ADC credentials or disabling the Google
 Cloud policy that prohibits service-account key creation. Keep the key in the
 server's `.env.vps`, never in `NEXT_PUBLIC_*`, source control, or build arguments.
