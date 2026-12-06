@@ -123,7 +123,8 @@ cd /opt/dictcards
 
 ## Повторное развёртывание на чистом сервере
 
-Установите Docker Engine с Compose plugin, скопируйте проект в `/opt/dictcards`.
+Установите Docker Engine с Compose plugin, скопируйте проект в `/opt/dictcards`
+и перейдите в этот каталог.
 Создайте `.env.vps` с правами 600:
 
 ```dotenv
@@ -152,7 +153,14 @@ docker compose --env-file .env.vps -f docker-compose.vps.yml run --rm certbot \
   --non-interactive --agree-tos --email YOUR_EMAIL
 ```
 
-После успешного выпуска остановите временный HTTP-сервер и выполните
+Этих настроек достаточно для запуска по IP с шаблоном `vps.conf.template`.
+Для восстановления доменной конфигурации укажите `PUBLIC_HOST` и `NGINX_TEMPLATE`
+из раздела «Домен и OAuth». До запуска Nginx подготовьте в
+`/var/lib/dictcards/letsencrypt/live/` сертификат `dictcards-ip` для перенаправления
+со старого адреса и `dictcards-domain` для домена. В обоих каталогах шаблон
+ожидает `fullchain.pem` и `privkey.pem`.
+
+После подготовки сертификатов остановите временный HTTP-сервер и выполните
 `./scripts/deploy-vps.sh`. Установите таймер продления TLS:
 
 ```bash

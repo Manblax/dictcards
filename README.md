@@ -14,10 +14,14 @@
 - Регистрация, вход по логину или email, Google OAuth и Яндекс ID.
 - Защищённые пользовательские модули с созданием, редактированием, удалением и
   сохранённым порядком терминов.
+- Редактирование отдельной карточки прямо в списке, добавление изображения и
+  отметка звёздочкой для занятий по избранному.
+- Импорт и экспорт терминов и определений в виде текста с настраиваемыми разделителями.
 - Главная страница с недавними модулями, библиотека и поиск по названию своих
   модулей с постраничной загрузкой.
 - Подсказки из Cambridge или Oxford при редактировании терминов.
-- UK/US-произношение через словарные аудиофайлы и Google Cloud TTS.
+- Транскрипции UK/US в списке карточек и произношение через словарные записи
+  и Google Cloud TTS. Загруженное аудио можно повторно слушать в той же вкладке.
 - Четыре цветовые темы: `dark-classic`, `light-classic`, `light` и `dark`.
 - Пять учебных режимов: `card`, `learn`, `test`, `write` и `spell`.
 - Восстановление незавершённых упражнений после обновления страницы в
@@ -127,6 +131,8 @@ docker compose exec -T postgres pg_restore \
 
 ### 1. Установите зависимости
 
+Для запуска на хосте используйте Node.js 22, как в CI и Docker.
+
 ```bash
 npm --prefix frontend install
 npm --prefix backend install
@@ -134,10 +140,6 @@ npm --prefix dictionary-service install
 ```
 
 ### 2. Запустите PostgreSQL
-
-```bash
-docker compose up -d postgres
-```
 
 Для процесса backend, запущенного на хосте, создайте `backend/.env` с адресом
 базы через `localhost`:
@@ -150,6 +152,12 @@ GOOGLE_CALLBACK_URL=http://localhost:3001/auth/google/callback
 DICTIONARY_SERVICE_URL=http://localhost:4000
 ```
 
+Запустите базу с проверкой готовности.
+
+```bash
+docker compose up -d --wait postgres
+```
+
 ### 3. Примените миграции и запустите сервисы
 
 ```bash
@@ -159,7 +167,7 @@ npm --prefix backend run start:dev
 npm --prefix frontend run dev
 ```
 
-Каждую команду `start:dev` запускайте в отдельном терминале.
+Сначала выполните команду Prisma. Для каждого из трёх серверов откройте отдельный терминал.
 
 ## Основные frontend-маршруты
 
@@ -170,7 +178,7 @@ npm --prefix frontend run dev
 | `/library` | защищённый | Библиотека модулей |
 | `/search?q=...` | защищённый | Поиск по названию своих модулей |
 | `/create` | защищённый | Создание модуля |
-| `/module/[id]` | защищённый | Просмотр терминов и выбор режима |
+| `/module/[id]` | защищённый | Редактирование карточек, избранное, экспорт и выбор режима |
 | `/module/[id]/edit` | защищённый | Редактирование модуля и терминов |
 | `/module/[id]/card` | защищённый | Переворот и оценка карточек |
 | `/module/[id]/learn` | защищённый | Заучивание с выбором и вводом ответа |
@@ -181,14 +189,18 @@ npm --prefix frontend run dev
 
 ### Учебные режимы
 
-Все пять режимов работают с терминами выбранного модуля. `card` позволяет
-переворачивать и оценивать карточки; `learn` сочетает выбор и письменный ответ;
-`test` поддерживает несколько типов вопросов; `spell` тренирует написание на слух.
+На странице модуля выберите «Все» или «Избранные», затем откройте один из пяти
+режимов. Для занятий по избранному отметьте хотя бы одну карточку звёздочкой.
+Ссылки на модуль и упражнения сохраняют выбор в `?starred=1`.
+
+В `card` можно переворачивать и оценивать карточки, в `learn` — выбирать и вводить
+ответы. В `test` доступны несколько типов вопросов, а в `spell` нужно записать
+термин на слух. Для чтения текста вслух в `learn` и `test` используется Google TTS.
 Прогресс хранится в `sessionStorage` текущей вкладки и не отправляется на сервер.
 
 ### Как работает режим `write`
 
-1. Все термины модуля перемешиваются.
+1. Термины выбранного набора перемешиваются.
 2. Пользователь видит определение и вводит термин.
 3. Регистр и пробелы по краям игнорируются; орфография, пунктуация и внутренние
    пробелы должны совпасть.
@@ -198,9 +210,10 @@ npm --prefix frontend run dev
    перемешанный этап.
 6. Упражнение заканчивается, когда все термины отвечены правильно.
 
-Состояние хранится в `sessionStorage` под ключом
-`dictcards:write:<moduleId>`. Оно сбрасывается при изменении состава модуля,
-явном перезапуске или закрытии вкладки.
+Попытка по всем карточкам хранится в `sessionStorage` под ключом
+`dictcards:write:<moduleId>`, а по избранным — под ключом `dictcards:write:<moduleId>:starred`.
+При восстановлении проверяются состав, порядок, текст терминов и определений
+выбранного набора.
 
 ## API
 
@@ -224,6 +237,8 @@ endpoint доступны без JWT.
 - `GET /dictcards/:id`
 - `POST /dictcards`
 - `PATCH /dictcards/:id`
+- `PATCH /dictcards/:moduleId/terms/:termId` — изменить текст или изображение одной карточки.
+- `PATCH /dictcards/:moduleId/terms/:termId/favorite` — установить флаг `isFavorite`.
 - `DELETE /dictcards/:id`
 
 ### Словарь и файлы
@@ -256,8 +271,15 @@ frontend `SOCIAL_AUTH_ENABLED=false` скрывает обе кнопки.
 # Все unit-тесты: backend → dictionary-service → frontend
 npm test
 
+# Перед первым запуском браузерных тестов
+(cd frontend && npx playwright install)
+npm --prefix frontend run geoip:update
+
 # Frontend E2E в Chromium, Firefox и WebKit
 npm run test:e2e
+
+# Адаптивные сценарии с тестовым API
+npm --prefix frontend run test:e2e:responsive
 
 # Сборки отдельных сервисов
 npm --prefix frontend run build
@@ -280,7 +302,8 @@ dictcards/
 │   ├── components/             # UI и layout-компоненты
 │   ├── lib/                    # API, auth, темы и логика упражнений
 │   ├── hooks/                  # Общий hook воспроизведения аудио
-│   ├── e2e/                    # Playwright tests
+│   ├── e2e/                    # Основные Playwright-тесты
+│   ├── responsive/             # Адаптивные сценарии и тестовый API
 │   └── types/
 ├── backend/
 │   ├── src/auth/               # JWT, Google OAuth и Яндекс ID
@@ -320,6 +343,7 @@ overlay для ADC credentials, а не самостоятельный стек.
 
 ```bash
 cp .env.production.example .env.production
+# Заполните домены frontend и API, секреты, email для TLS и тег опубликованных образов.
 ./scripts/init-production-tls.sh .env.production
 ```
 
@@ -343,15 +367,10 @@ variables `API_HOST` и `NEXT_PUBLIC_API_URL`.
 - [Секреты, Git ignore и pre-commit/CI-проверки](./docs/security.md)
 - [Развёртывание VPS и обслуживание TLS](./docs/vps.md)
 - [Google TTS: окружение, кеш и проверка](./docs/google-tts.md)
-- [Google sign-in visibility by country](./docs/google-auth-country.md)
+- [Выбор Google или Яндекс ID по стране](./docs/google-auth-country.md)
 - [Яндекс ID: регистрация приложения, окружение и проверка](./docs/yandex-auth.md)
 - [Быстрый старт frontend](./frontend/QUICK_START.md)
 - [Компоненты frontend](./frontend/COMPONENTS.md)
 - [Архитектура frontend](./frontend/PROJECT_OVERVIEW.md)
+- [Адаптивные экраны и их проверка](./frontend/RESPONSIVE.md)
 - [Backend](./backend/README.md)
-
-### Google Text-to-Speech
-
-Google TTS supplies missing pronunciation recordings and reads Learn/Test text.
-See [Google TTS setup and deployment](docs/google-tts.md) for credentials,
-Docker configuration, caching, and verification.

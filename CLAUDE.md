@@ -4,18 +4,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Documentation status
 
-Documentation was synchronized with the repository on 2026-10-30, including all five
-study modes, module search, VPS deployment, and secret scanning. When a doc disagrees
-with the code, the code wins. Deployment notes record previous checks; they do not
-establish the current health of a live server.
+The project documentation was checked against the repository on 2026-12-06.
+Use the implementation to resolve discrepancies. The VPS and security reports
+record the results of their respective deployment and audit.
 
 | File | Status |
 | --- | --- |
 | `README.md` | Setup, routes, study modes, and the two production deployment options. |
 | `backend/README.md` | API, models, auth, uploads, TTS, and environment variables. |
 | `frontend/PROJECT_OVERVIEW.md`, `COMPONENTS.md`, `QUICK_START.md` | Frontend setup, search, exercises, pronunciation, and component architecture. |
-| `frontend/RESPONSIVE.md` | Current. |
-| `docs/google-tts.md` | Current. The reference for TTS setup and behaviour. |
+| `frontend/RESPONSIVE.md` | Layout breakpoints, fixture API, and responsive browser tests. |
+| `docs/google-tts.md` | TTS setup, fallback order, and browser and database caches. |
+| `docs/google-auth-country.md`, `docs/yandex-auth.md` | Country-based provider selection, GeoIP setup, and Yandex ID account linking. |
 | `docs/vps.md` | VPS operations, domain/IP TLS, and previous deployment verification. |
 | `docs/security.md` | Secret handling, local commit hook, CI scanning, and audit limitations. |
 
@@ -81,26 +81,27 @@ npm --prefix frontend run test:watch
 npm --prefix frontend test -- lib/api.spec.ts     # single file
 npm --prefix frontend test -- -t "test name"      # single test
 
-cd frontend && npx playwright test e2e/login.spec.ts --project=chromium
+(cd frontend && npx playwright test e2e/login.spec.ts --project=chromium)
 npm --prefix frontend run test:e2e:responsive     # layout suite, see below
 ```
 
 - **`npm run lint` is broken.** It runs `next lint`, which Next 16 removed, and the frontend
   has no ESLint config. CI does not lint.
-- `playwright.config.ts` (`e2e/`) starts `npm run dev` on :3000 itself and runs
-  chromium/firefox/webkit.
+- `playwright.config.ts` (`e2e/`) starts `npm run dev` on :3000 and runs
+  Chromium, Firefox, and WebKit. Install browsers with `(cd frontend && npx playwright install)`
+  and prepare the country database with `npm --prefix frontend run geoip:update`.
 - `playwright.responsive.config.ts` (`responsive/`) needs **no backend**. It starts a fixture
   API (`responsive/api.mjs`) on :3101 and Next on :3100 pointed at it, then runs 8 viewport
-  projects (320px phone to 1440px desktop, two on WebKit). Stop any other `next dev` in this
-  checkout first, because they share `.next/`. Neither the root scripts nor CI run it.
+  projects (320px phone to 1440px desktop, two on WebKit). It sets `NEXT_DIST_DIR=.next-responsive`
+  so a regular dev server can use `.next/` concurrently. Run this suite separately from CI.
 
 ### Prisma
 
 ```bash
 cd backend
 npx prisma generate                    # required after ANY schema.prisma edit
-npx prisma migrate dev --name <name>   # local
-npx prisma migrate deploy              # CI / production
+npx prisma migrate dev                 # local, prompts for a name when creating a migration
+npx prisma migrate deploy              # apply existing migrations in Compose / production
 ```
 
 ### Docker
@@ -180,15 +181,18 @@ Spans all three services:
 2. Backend `GET /dictionary/lookup`, JWT-guarded.
 3. `DictionaryService.lookup()` (`backend/src/dictionary/dictionary.service.ts`) checks the
    `DictionaryEntry` cache, unique on `(normalizedWord, dictionarySource)`. The TTL comes
-   from `DICTIONARY_CACHE_TTL_DAYS` (default 30; a value ≤ 0 means entries never expire).
+   from `DICTIONARY_CACHE_TTL_DAYS` for entries with definitions, IPA, or audio
+   (default 30 days, unlimited when ≤ 0). Empty entries are rechecked after five minutes,
+   including older rows that had a longer TTL.
 4. On a miss it calls `${DICTIONARY_SERVICE_URL}/internal/lookup`, which scrapes **only the
-   selected** source with cheerio.
+   selected** source with cheerio. A provider 404 yields an empty result. Timeouts,
+   blocked requests, and unrecognized pages return 502. On a 404 Oxford can first
+   retry an explicit spelling suggestion differing only in spaces or hyphens.
 5. `materializeAudioUrl()` rewrites upstream audio URLs into `DictionaryAudio` rows keyed by
    `sha256(sourceUrl).slice(0, 24)` and returns them to the client as `/dictionary/audio/:id`.
 
-`GET /dictionary/audio/:id` is deliberately **not** JWT-guarded, because an `<audio>`
-element cannot send an `Authorization` header. It proxies the upstream file through the
-backend.
+`GET /dictionary/audio/:id` is a public proxy for the upstream recording.
+The browser fetches it as a Blob for playback.
 
 ### Pronunciation and Google TTS
 
@@ -209,10 +213,16 @@ shown to the user rather than skipped over.
 | `exact` | 1 → 3 | `PronunciationButton` (UK/US buttons on the module page) |
 | `speech` | 3 only | Learn, Test |
 
+`lib/pronunciation-cache.ts` shares dictionary lookups between the module list's
+lazy IPA display and the players. It caches dictionary audio by URL and synthesized
+audio by trimmed text and accent. Navigation and player unmounts preserve cached
+audio in the tab. Logout or an account change clears the cache and revokes Blob URLs.
+Reloading the page starts a fresh browser cache.
+
 Backend `backend/src/tts/` serves `POST /tts` with body `{ text, variant: "uk" | "us" }`:
 
 - JWT-guarded. That works here because the frontend `fetch`es the audio with a bearer token
-  and plays it from a Blob URL, unlike `/dictionary/audio/:id`.
+  and plays it from a Blob URL.
 - `TtsService` validates the body **by hand** (no DTO): trimmed text of 1–4000 UTF-8 bytes.
 - Calls `@google-cloud/text-to-speech` with `GOOGLE_TTS_API_KEY` when set, otherwise
   Application Default Credentials. Voices are
@@ -241,24 +251,27 @@ TTS only supplies audio. It never fills in definitions.
 
 Every mode has the same shape:
 
-- **Page** `app/module/[id]/<mode>/page.tsx`: an async Server Component. It calls
-  `getServerAuthToken()` and redirects to `/login?redirect=/module/<id>/<mode>` if there is
-  no token. Then `getModule(id, { token })`, with `notFound()` on null. Then it renders
-  `<ModeExercise moduleId moduleTitle terms />`.
+- **Page** `app/module/[id]/<mode>/page.tsx` reads the auth cookie and preserves the
+  requested study URL in the login redirect. It calls `getModule(id, { token })`
+  and uses `notFound()` on null. For `?starred=1`, it filters terms by `isFavorite`
+  before passing them and `starredOnly` to the exercise. `StudyScope` handles an
+  empty starred selection and `StudyModuleLink` preserves the filter on return.
 - **Logic** `lib/<mode>-exercise.ts`: pure functions over a state object that import only
   the `Term` type. An action returns a new state, or the same state when the action isn't
   allowed. Unit-test logic here.
 - **UI** `components/<Mode>Exercise.tsx`: `"use client"`, using `useState` and
   `setState(s => fn(s))`.
-- **Progress** lives only in `sessionStorage` under `dictcards:<mode>:<moduleId>` as
-  `{ version: 1, fingerprint, state }`. The fingerprint is built from the terms'
-  `{ id, term, definition }`. A version or fingerprint mismatch, or a failed validation,
+- **Progress** lives in `sessionStorage` under `dictcards:<mode>:<moduleId>` for all
+  cards, with a `:starred` suffix for starred practice. The payload is
+  `{ version: 1, fingerprint, state }`. The fingerprint uses the selected terms'
+  `{ id, term, definition }` in module order. A version or fingerprint mismatch, or a failed validation,
   discards the saved session. No progress reaches the backend.
 - **Randomness:** every shuffle takes `random: () => number = Math.random`. Specs pass stubs
   such as `() => 0`.
 
-**There are no shared helpers.** The Fisher–Yates shuffle, the fingerprint function,
-`isRecord`, and `SpeakerIcon` are copied into each mode. Answer normalization **differs**:
+`lib/study-scope.ts` supplies shared filtering, links, session IDs, and the term
+revision used to remount an exercise when its selected content changes. The individual
+exercise libraries implement their own shuffling and state validation. Answer normalization differs:
 `write` uses `trim().toLowerCase()`, while learn/spell/test also collapse inner whitespace.
 
 To add a mode, add its link in `ModuleStudyModes.tsx` **and** extend the route regex in
@@ -282,11 +295,16 @@ userId = user.userId  OR  (userId IS NULL AND author = user.username)
 The second branch is a legacy path for modules created before `Module.userId` existed. A
 missing *or* foreign module throws **404, never 403**.
 
-`update()` runs in a transaction. **Only when the PATCH includes `terms`**, it deletes and
-recreates all of them, which has three consequences:
-- Term IDs are not stable across saves.
-- Order is stored in `Term.position`, set from the array index.
-- `isFavorite` is **not** carried over, so it resets to `false`.
+`PATCH /dictcards/:id` updates the module in a transaction. Omit `terms` to edit
+metadata only. A supplied array defines the full list and its order. Existing IDs
+must be unique and belong to this module. Those rows keep their IDs and stars,
+new rows get new IDs, and omitted rows are deleted. Array indexes set `Term.position`.
+
+On the module page, `ModuleTermList` saves one card through
+`PATCH /dictcards/:moduleId/terms/:termId`. Its independent `/favorite` route
+accepts a boolean `isFavorite`. Both return the saved term and update the
+module timestamp. `ModuleActions` exports the full module as plain text with
+configurable separators using `lib/module-export.ts`.
 
 ### Silent-failure convention
 
@@ -299,8 +317,8 @@ Check this before debugging "why is my list empty" or "why is this a 404".
 ### Backend bootstrap and config
 
 - `backend/src/main.ts` sets no global route prefix and **no `ValidationPipe`**.
-  `class-validator` is not installed, and DTOs carry only Swagger decorators, so request
-  bodies are **not validated at runtime**.
+  Term lists, single-term patches, favorite updates, and TTS requests have explicit
+  runtime checks. Swagger decorators provide the API schemas.
 - CORS allows only `FRONTEND_URL` (default `http://localhost:3000`).
 - Swagger is mounted unconditionally, production included.
 - Config is read straight from `process.env`. There is no `@nestjs/config`.
@@ -310,7 +328,7 @@ Check this before debugging "why is my list empty" or "why is this a 404".
 | `DATABASE_URL` | none (required) | Prisma |
 | `JWT_SECRET` | hard-coded dev value | JWT signing |
 | `FRONTEND_URL` | `http://localhost:3000` | CORS and OAuth redirect target |
-| `GOOGLE_CLIENT_ID` / `_SECRET` | none (OAuth returns 500 if unset) | Google OAuth |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | Client ID for redirect to Google, both values for code exchange |
 | `GOOGLE_CALLBACK_URL` | `http://localhost:3001/auth/google/callback` | Google OAuth |
 | `YANDEX_CLIENT_ID` / `YANDEX_CLIENT_SECRET` | none | Yandex ID |
 | `YANDEX_CALLBACK_URL` | `http://localhost:3001/auth/yandex/callback` | Yandex ID |
@@ -336,7 +354,7 @@ dictionary-service reads `PORT` (4000), `DICTIONARY_TIMEOUT_MS` (6000), and
     (`--app-panel`, `--app-border`, `--app-text-strong`, `--app-focus`, `--app-field-*`, …).
     Follow that pattern and do not introduce raw hex values.
   - `--app-header-height` is a layout value, not a colour. It is set per breakpoint and is
-    `0` inside `.study-shell` and `.editor-shell`.
+    `0` inside `.study-shell` below 1280px and `.editor-shell` below 640px.
 - **Mobile inputs:** use `MobileTextField` for long single-line editor fields (module title,
   term, definition). It renders an `<input>` at ≥ 640px and, below that, an auto-growing
   `<textarea>` that strips newlines. Exercise answer fields stay plain
@@ -355,6 +373,7 @@ dictionary-service reads `PORT` (4000), `DICTIONARY_TIMEOUT_MS` (6000), and
 | `preferred-dictionary-source` | localStorage | settings page (`cambridge` \| `oxford`) |
 | `preferred-pronunciation-variant` | localStorage | settings page (`uk` \| `us`, default `uk`) |
 | `dictcards:<mode>:<moduleId>` | sessionStorage | exercise components |
+| `dictcards:<mode>:<moduleId>:starred` | sessionStorage | exercise components in starred-only mode |
 
 ## Known gaps
 
@@ -370,9 +389,7 @@ dictionary-service reads `PORT` (4000), `DICTIONARY_TIMEOUT_MS` (6000), and
   `-f docker-compose.production.yml`, so a scripted deploy recreates the backend **without**
   Google credentials. If TTS is in use, follow up with the two-file command in
   `docs/google-tts.md`.
-- **`isFavorite` resets** on every module save that includes terms (see Module authorization).
-- **No global request-body validation** (see Backend bootstrap and config). TTS performs
-  its own manual text/variant checks.
+- **Request validation** is endpoint-specific (see Backend bootstrap and config).
 - Frontend `lint` is broken (see Commands).
 - The TTS rate limit lives in process memory. It resets on restart and is not shared across
   replicas.

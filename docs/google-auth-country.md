@@ -36,8 +36,10 @@ npm --prefix frontend run geoip:update
 
 This downloads and verifies the country database. Run the command again for a
 manual refresh, then restart the frontend to reload it in existing server
-processes. The Docker build runs it automatically and fails if the initial data
-cannot be prepared. The runtime image includes that initial database.
+processes. The frontend Dockerfile runs the update during the build and packages
+the initial database in the runtime image. The development Compose service runs
+Next.js from the mounted source directory. To prepare its database after startup,
+run `docker compose exec frontend npm run geoip:update` and restart the frontend.
 
 Data defaults to `frontend/.geoip/data` and downloads to `frontend/.geoip/tmp`
 when run from the frontend directory (`/app/.geoip/data` and `/app/.geoip/tmp`

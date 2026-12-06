@@ -112,9 +112,13 @@ but is not used for Achernar requests; no database migration is needed. The cach
 version; include its storage size in database monitoring and backups. A cache
 entry can be deleted to force regeneration. There is no public cache URL.
 
-The browser fetches TTS with its bearer token and owns short-lived Blob URLs,
-revoking them on navigation/unmount. A browser autoplay denial prompts a click
-and reuses the already generated audio. Playback failures never block studying.
+The browser fetches TTS with its bearer token. The tab caches speech by trimmed
+text and accent, dictionary recordings by URL, and pronunciation lookups by word
+and dictionary. Transcription and playback share the lookup. Concurrent requests
+for the same item share one download. Navigating to another module or exercise
+keeps the Blob URLs available for replay. Signing out or changing accounts clears
+the cache and revokes its URLs. Reloading the tab also clears its in-memory cache.
+A browser autoplay denial prompts a click and reuses the downloaded audio.
 
 ## Verification
 
@@ -122,8 +126,10 @@ Run `npm test` at the repository root and build backend/frontend. Automated
 Google calls are mocked. For a live check, sign in and use UK and US buttons for
 a phrase absent from the dictionary, then replay it. In DevTools, verify
 `POST /tts` returns playable MP3 audio and contains a bearer header. Also check
-Learn/Test definition playback and Spell autoplay/replay. A second request for
-the same text/voice should reuse the database cache without another Google call.
+Learn/Test definition playback and Spell autoplay/replay. Replaying the same
+text and accent in that tab should issue no new `POST /tts`. Reload the page
+and replay it to exercise the backend cache. For the same voice configuration,
+the backend should serve the stored MP3.
 
 After changing voices and recreating the backend, refresh the app to clear any
 audio already loaded in browser memory.

@@ -82,13 +82,13 @@ JWT приложения со сроком жизни 60 минут переда
 
 Миграция добавляет nullable `yandexId` и уникальный индекс, не меняя старые записи.
 Сначала настройте OAuth-приложение и окружение, затем примените миграцию и
-обновите backend/frontend. Production Compose выполняет миграцию перед backend.
-Для разработки:
+обновите backend/frontend. В production миграции выполняет `backend-migrate`
+перед запуском backend. В Compose для разработки команда запуска backend сама
+выполняет `prisma generate` и `prisma migrate deploy`. После настройки окружения
+пересоздайте контейнеры backend и frontend из корня проекта.
 
 ```bash
-docker compose exec backend npx prisma generate
-docker compose exec backend npx prisma migrate deploy
-docker compose up -d backend frontend
+docker compose up -d --force-recreate backend frontend
 ```
 
 Автоматические проверки не требуют реальных ключей и подменяют API Яндекса:
