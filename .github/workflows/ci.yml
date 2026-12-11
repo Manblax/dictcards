@@ -131,19 +131,19 @@ jobs:
           bash -n scripts/install-vps-cd.sh
           ./scripts/test-release-vps.sh
 
-      - name: Validate production Compose
+      - name: Validate VPS Compose
         run: |
           docker compose \
-            --env-file .env.production.example \
-            -f docker-compose.production.yml \
+            --env-file .env.vps.example \
+            -f docker-compose.vps.yml \
             config --quiet
 
       - name: Confirm only Nginx publishes ports
         run: |
           published_ports="$(
             docker compose \
-              --env-file .env.production.example \
-              -f docker-compose.production.yml \
+              --env-file .env.vps.example \
+              -f docker-compose.vps.yml \
               config --format json |
               jq -r '
                 .services
@@ -165,7 +165,7 @@ jobs:
 
       - name: Validate Nginx configuration and routing
         run: |
-          certificate_dir="$RUNNER_TEMP/letsencrypt/live/dictcards"
+          certificate_dir="$RUNNER_TEMP/test-cert"
           rendered_config="$RUNNER_TEMP/nginx-rendered.conf"
           mkdir -p "$certificate_dir"
           openssl req \
@@ -177,27 +177,34 @@ jobs:
             -keyout "$certificate_dir/privkey.pem" \
             -out "$certificate_dir/fullchain.pem"
 
-          docker run --rm \
-            --add-host frontend:127.0.0.1 \
-            --add-host backend:127.0.0.1 \
-            -e FRONTEND_HOST=app.example.com \
-            -e API_HOST=api.example.com \
-            -e CLIENT_MAX_BODY_SIZE=10m \
-            -e 'NGINX_ENVSUBST_FILTER=^(FRONTEND_HOST|API_HOST|CLIENT_MAX_BODY_SIZE)$' \
-            -v "$GITHUB_WORKSPACE/deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro" \
-            -v "$RUNNER_TEMP/letsencrypt:/etc/letsencrypt:ro" \
-            nginx:stable-alpine \
-            nginx -T > "$rendered_config"
+          for template in vps-domain vps; do
+            docker run --rm \
+              --add-host frontend:127.0.0.1 \
+              --add-host backend:127.0.0.1 \
+              -e PUBLIC_IP=192.0.2.1 \
+              -e PUBLIC_HOST=app.example.com \
+              -e 'NGINX_ENVSUBST_FILTER=^(PUBLIC_IP|PUBLIC_HOST)$' \
+              -v "$GITHUB_WORKSPACE/deploy/nginx/$template.conf.template:/etc/nginx/templates/default.conf.template:ro" \
+              -v "$certificate_dir:/etc/letsencrypt/live/dictcards-ip:ro" \
+              -v "$certificate_dir:/etc/letsencrypt/live/dictcards-domain:ro" \
+              nginx:stable-alpine \
+              nginx -T > "$rendered_config"
 
-          grep -F 'server_name app.example.com api.example.com;' "$rendered_config"
-          grep -F 'return 301 https://$host$request_uri;' "$rendered_config"
-          grep -F 'proxy_pass http://frontend:3000;' "$rendered_config"
-          grep -F 'proxy_pass http://backend:3001;' "$rendered_config"
-          grep -F 'proxy_set_header X-Forwarded-Proto $scheme;' "$rendered_config"
-          grep -F 'proxy_set_header X-Real-IP $remote_addr;' "$rendered_config"
-          grep -F 'proxy_set_header Upgrade $http_upgrade;' "$rendered_config"
-          grep -F 'client_max_body_size 10m;' "$rendered_config"
-          grep -F 'location /.well-known/acme-challenge/' "$rendered_config"
+            if [[ "$template" == vps-domain ]]; then
+              grep -F 'server_name 192.0.2.1 app.example.com;' "$rendered_config"
+              grep -F 'return 301 https://app.example.com$request_uri;' "$rendered_config"
+            else
+              grep -F 'server_name 192.0.2.1;' "$rendered_config"
+              grep -F 'return 301 https://192.0.2.1$request_uri;' "$rendered_config"
+            fi
+            grep -F 'proxy_pass http://frontend:3000;' "$rendered_config"
+            grep -F 'proxy_pass http://backend:3001;' "$rendered_config"
+            grep -F 'proxy_set_header X-Forwarded-Proto $scheme;' "$rendered_config"
+            grep -F 'proxy_set_header X-Real-IP $remote_addr;' "$rendered_config"
+            grep -F 'proxy_set_header Upgrade $http_upgrade;' "$rendered_config"
+            grep -F 'client_max_body_size 10m;' "$rendered_config"
+            grep -F 'location /.well-known/acme-challenge/' "$rendered_config"
+          done
 
   gitleaks:
     runs-on: ubuntu-latest

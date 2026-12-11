@@ -315,52 +315,23 @@ dictcards/
 ├── dictionary-service/
 │   └── src/dictionary/         # Cambridge/Oxford providers
 ├── deploy/nginx/               # Production reverse proxy
-├── scripts/                    # TLS bootstrap и deployment
+├── scripts/                    # Деплой, проверки и продление TLS
 ├── docker-compose.yml
-├── docker-compose.production.yml
 ├── docker-compose.vps.yml
 └── docker-compose.tts.yml
 ```
 
 ## Production
 
-В репозитории два варианта production-развёртывания:
+На [VPS](docs/vps.md) frontend и API используют один HTTPS-адрес. Команда
+Docker Compose читает `docker-compose.vps.yml` и серверный файл `.env.vps`.
+Для нового сервера начните с [примера переменных](.env.vps.example) и
+[инструкции по установке](docs/vps.md#повторное-развёртывание-на-чистом-сервере).
 
-| Конфигурация | Образы и адреса | Обновление |
-| --- | --- | --- |
-| `docker-compose.vps.yml` | Образы из GHCR для dictcards.com или ручная сборка на VPS, общий адрес frontend и API | [Автодеплой из main](docs/vps.md#автодеплой) или `./scripts/deploy-vps.sh`, окружение `.env.vps` |
-| `docker-compose.production.yml` | Готовые образы GHCR с тегом `sha-*`; настройки `FRONTEND_HOST` и `API_HOST` | `./scripts/deploy-production.sh .env.production` |
-
-Текущий VPS описан в [инструкции развёртывания по IP или домену](docs/vps.md).
-У Compose-проектов разные имена (`dictcards-vps` и `dictcards-production`),
-поэтому по умолчанию они используют разные тома базы и загрузок. Простая замена
-Compose-файла не переносит данные. `docker-compose.tts.yml` — дополнительный
-overlay для ADC credentials, а не самостоятельный стек.
-
-Следующие команды относятся к `docker-compose.production.yml`. Он использует образы с `sha-*` тегами,
-закрытую Docker-сеть, Nginx и Let’s Encrypt. Публично доступны только порты 80
-и 443.
-
-```bash
-cp .env.production.example .env.production
-# Заполните домены frontend и API, секреты, email для TLS и тег опубликованных образов.
-./scripts/init-production-tls.sh .env.production
-```
-
-При переходе существующего production-развёртывания на `dictcards-production`
-сначала перенесите данные PostgreSQL, загруженные файлы и TLS-хранилище в тома
-нового проекта, подготовьте сертификат с именем `dictcards` и опубликуйте образы
-`ghcr.io/manblax/dictcards-*` с выбранным `IMAGE_TAG`. Затем запускайте deployment.
-
-Последующие обновления:
-
-```bash
-./scripts/deploy-production.sh .env.production
-```
-
-`NEXT_PUBLIC_API_URL` встраивается во frontend во время сборки образа и должен
-совпадать с `https://$API_HOST`. Для CD задайте GitHub Actions repository
-variables `API_HOST` и `NEXT_PUBLIC_API_URL`.
+После успешного CI для push в `main` [автодеплой](docs/vps.md#автодеплой)
+создаёт резервную копию PostgreSQL, загружает образы из GHCR и проверяет
+приложение после обновления. Для первой установки и ручной сборки на сервере
+используется `./scripts/deploy-vps.sh`. Продление TLS запускает таймер systemd.
 
 ## Дополнительная документация
 

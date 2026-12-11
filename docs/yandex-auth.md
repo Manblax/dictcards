@@ -15,7 +15,7 @@ Nginx. Язык браузера не влияет на выбор. Подроб
 2. Укажите название Dictcards, иконку сервиса и контактную почту владельца.
 3. Выберите платформу **Веб-сервисы**. Добавьте Redirect URI:
    - `http://localhost:3001/auth/yandex/callback` для разработки;
-   - `https://<API_HOST>/auth/yandex/callback` для production, подставив домен API.
+   - `https://<PUBLIC_HOST>/auth/yandex/callback` для VPS, подставив домен сервера.
 4. Выберите права `login:email` (адрес электронной почты) и `login:info`
    (логин, имя и фамилия, пол). Аватар, телефон и дата рождения не нужны.
 5. Сохраните приложение. Запишите ClientID и Client secret в окружение backend.
@@ -39,12 +39,6 @@ Compose передаёт их backend и переопределяет однои
 Для запуска backend непосредственно на хосте добавьте значения в `backend/.env`.
 `FRONTEND_URL` указывает адрес frontend; `JWT_SECRET` используется также для
 подписи OAuth cookie. После изменения окружения перезапустите backend.
-
-Для `docker-compose.production.yml` ClientID и секрет обязательны в `.env.production`.
-Compose задаёт callback как `https://${API_HOST}/auth/yandex/callback`.
-`scripts/deploy-production.sh` проверяет наличие значений и отклоняет заглушки
-`replace-with-*`. Локальная разработка без ключей остаётся доступна; запуск входа
-через Яндекс перенаправляет на понятное сообщение о недостающей настройке.
 
 Для VPS используйте `.env.vps`: задайте `YANDEX_CLIENT_ID`,
 `YANDEX_CLIENT_SECRET` и `SOCIAL_AUTH_ENABLED=true`. Callback формируется из

@@ -48,20 +48,13 @@ Ensure the ADC identity can use the selected project's services (including
 `serviceusage.services.use`). See Google's [setup guide](https://docs.cloud.google.com/text-to-speech/docs/get-started)
 and [authentication guide](https://docs.cloud.google.com/text-to-speech/docs/authentication).
 
-For Docker deployments using ADC, create a dedicated service account in that
-project and store its credential JSON **outside this repository**. Set
-`TTS_CREDENTIALS_FILE` to its absolute host path in the Compose environment file.
-The optional TTS overlay mounts it read-only at `/run/secrets/tts_credentials`;
-it never enters the image or frontend. Development can mount the local ADC JSON
-instead, using the same variable.
+For local Docker development, set `TTS_CREDENTIALS_FILE` in the root `.env`
+to the absolute path of a local ADC or service account JSON file **outside this
+repository**. The optional overlay mounts it read-only at
+`/run/secrets/tts_credentials` in the backend.
 
 ```sh
-# Development: existing command runs migrations before starting Nest.
 docker compose -f docker-compose.yml -f docker-compose.tts.yml up -d
-
-# Production: deploy freshly built images containing the new Prisma migration.
-# backend-migrate completes before the backend starts.
-docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.tts.yml up -d
 ```
 
 The base Compose files still work without Google credentials. Dictionary audio
@@ -88,9 +81,8 @@ Cloud policy that prohibits service-account key creation. Keep the key in the
 server's `.env.vps`, never in `NEXT_PUBLIC_*`, source control, or build arguments.
 If the VPS outbound address changes, update the key's IP restriction.
 
-`docker-compose.vps.yml` passes this variable to the backend. The GHCR
-`docker-compose.production.yml` does not; its documented credential path uses
-the ADC overlay. Follow [VPS deployment](vps.md) for the API-key configuration
+`docker-compose.vps.yml` passes the API key directly to the backend.
+Follow [VPS deployment](vps.md) for the API-key configuration
 and [secret handling](security.md) before committing changes.
 
 ## API and cache

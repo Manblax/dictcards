@@ -10,7 +10,7 @@ record the results of their respective deployment and audit.
 
 | File | Status |
 | --- | --- |
-| `README.md` | Setup, routes, study modes, and the two production deployment options. |
+| `README.md` | Setup, routes, study modes, and VPS deployment. |
 | `backend/README.md` | API, models, auth, uploads, TTS, and environment variables. |
 | `frontend/PROJECT_OVERVIEW.md`, `COMPONENTS.md`, `QUICK_START.md` | Frontend setup, search, exercises, pronunciation, and component architecture. |
 | `frontend/RESPONSIVE.md` | Layout breakpoints, fixture API, and responsive browser tests. |
@@ -35,11 +35,9 @@ Three independent npm projects plus Postgres. **There are no npm workspaces**: t
 internal-only (`expose`d, never published, even in dev compose) and serves just
 `GET /health` and `GET /internal/lookup?word=&source=`.
 
-Compose files: `docker-compose.yml` (dev), `docker-compose.production.yml` (GHCR images,
-frontend/API host settings), `docker-compose.vps.yml` (server builds, one domain or IP),
-and `docker-compose.tts.yml`, an optional **overlay** that mounts Google ADC credentials
-into the backend. The two production projects have different names and default volumes;
-switching files does not migrate data.
+Compose files: `docker-compose.yml` (dev), `docker-compose.vps.yml` (one domain or IP,
+GHCR releases and manual server builds), and `docker-compose.tts.yml`, an optional
+**overlay** that mounts Google ADC credentials into the backend.
 
 ## Commands
 
@@ -110,7 +108,7 @@ npx prisma migrate deploy              # apply existing migrations in Compose / 
   dictionary-service, frontend, pgadmin (:5050).
 - The `backend` service declares `env_file: ./backend/.env`, and compose fails outright if
   that file is missing. It is gitignored with no example file; the template lives in
-  `README.md`. Only root `.env.example` and `.env.production.example` are tracked.
+  `README.md`. Only root `.env.example` and `.env.vps.example` are tracked.
 - With TTS: `docker compose -f docker-compose.yml -f docker-compose.tts.yml up -d`, with
   `TTS_CREDENTIALS_FILE` set to an absolute path to a service-account JSON **outside the
   repo**. The overlay refuses to interpolate without it. Without any valid TTS credentials,
@@ -383,12 +381,8 @@ dictionary-service reads `PORT` (4000), `DICTIONARY_TIMEOUT_MS` (6000), and
   `uploads/` under the backend's working directory and are served statically at `/uploads`
   via `ServeStaticModule`. VPS Nginx adds CSP `sandbox` and `nosniff` to these responses;
   its 10m limit covers the whole multipart request, not just the file.
-- **Swagger (`/api/docs`) is enabled on the backend.** The GHCR production Nginx template
-  exposes it through `API_HOST`; the VPS templates do not route `/api/docs` to the backend.
-- **`scripts/deploy-production.sh` ignores the TTS overlay.** It passes only
-  `-f docker-compose.production.yml`, so a scripted deploy recreates the backend **without**
-  Google credentials. If TTS is in use, follow up with the two-file command in
-  `docs/google-tts.md`.
+- **Swagger (`/api/docs`) is enabled on the backend.** The VPS Nginx templates
+  do not route `/api/docs` to the backend.
 - **Request validation** is endpoint-specific (see Backend bootstrap and config).
 - Frontend `lint` is broken (see Commands).
 - The TTS rate limit lives in process memory. It resets on restart and is not shared across
@@ -403,27 +397,25 @@ dictionary-service reads `PORT` (4000), `DICTIONARY_TIMEOUT_MS` (6000), and
    backend job also runs `prisma generate` and validates that Prisma survives `--omit=dev`.
 2. `frontend-e2e` (after the matrix): the Playwright `e2e/` suite. It uploads the HTML
    report as an artifact.
-3. `production-config`: runs `compose config` against `.env.production.example`, renders
-   `deploy/nginx/default.conf.template`, and asserts that **only** nginx publishes ports 80
-   and 443.
+3. `production-config` tests release and rollback, checks `docker-compose.vps.yml` with
+   `.env.vps.example`, renders the domain and IP Nginx templates, and asserts that only
+   Nginx publishes ports 80 and 443.
 4. `gitleaks`: installs version 8.30.1 with checksum verification and scans all fetched
    history with redacted output. One exact historical NestJS badge finding is ignored.
 
-CI does **not** lint, run the responsive suite, or validate `docker-compose.tts.yml`
-or `docker-compose.vps.yml`.
+CI does **not** lint, run the responsive suite, or validate `docker-compose.tts.yml`.
 
 `.github/workflows/cd.yml` fires on successful CI on `main`/`master`, on `v*.*.*` tags, and
 on manual dispatch. It pushes three images to GHCR tagged `sha-<sha>`, plus the git tag and
 `latest` on the default branch. Two GitHub Actions **repository variables** are required:
 `API_HOST` (bare DNS name) and `NEXT_PUBLIC_API_URL` (must equal `https://$API_HOST`).
 
-Deploy with `./scripts/deploy-production.sh .env.production`. To check the env file and
-compose config without deploying, append `--validate-only` after the env file. For the first-time TLS bootstrap, use
-`./scripts/init-production-tls.sh .env.production`. To roll back, set `IMAGE_TAG` back to an
-earlier `sha-*` and re-run the deploy script.
-
-The VPS uses `./scripts/deploy-vps.sh` with `.env.vps`, sequential local image builds,
-and a systemd timer for TLS renewal. See `docs/vps.md` for that deployment path.
+Only a successful push CI for the current `main` head triggers VPS deployment.
+It uses `VPS_HOST`, `VPS_KNOWN_HOSTS` and the `production` secret `VPS_DEPLOY_KEY`.
+The installed copy of `scripts/release-vps.sh` backs up PostgreSQL, pulls images by
+digest and runs migrations. A failed application switch triggers image rollback.
+For initial setup or manual builds use `./scripts/deploy-vps.sh` with `.env.vps`.
+The systemd timer runs `./scripts/renew-vps-tls.sh`. See `docs/vps.md`.
 
 ## Secrets and commits
 
