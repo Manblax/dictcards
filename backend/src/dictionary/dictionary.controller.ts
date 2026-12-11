@@ -43,6 +43,10 @@ export class DictionaryController {
     enum: ['cambridge', 'oxford'],
     description: 'Dictionary used for definitions, IPA, and audio',
   })
+  @ApiResponse({
+    status: 200,
+    description: 'Dictionary entry with expiresAt (ISO 8601 UTC, or null for no expiry)',
+  })
   @ApiResponse({ status: 400, description: 'Invalid word' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async lookup(@Query('word') word?: string, @Query('source') source?: string) {
@@ -60,7 +64,7 @@ export class DictionaryController {
   }
 
   @Get('audio/:id')
-  @ApiOperation({ summary: 'Stream cached dictionary pronunciation audio' })
+  @ApiOperation({ summary: 'Proxy dictionary pronunciation audio' })
   @ApiProduces('audio/mpeg')
   @ApiResponse({ status: 200, description: 'Audio stream' })
   @ApiResponse({ status: 404, description: 'Audio not found' })
@@ -73,6 +77,12 @@ export class DictionaryController {
     }
 
     const response = await this.dictionaryService.fetchAudio(audio.sourceUrl);
+
+    if (response.status === 404 || response.status === 410) {
+      await this.dictionaryService.expireAudioReferences(id);
+      res.setHeader('Cache-Control', 'no-store');
+      throw new NotFoundException('Audio no longer available');
+    }
 
     if (!response.ok) {
       throw new BadGatewayException('Audio source failed');

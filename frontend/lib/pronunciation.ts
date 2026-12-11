@@ -3,6 +3,8 @@ import {
   getCachedDictionary,
   getCachedDictionaryAudio,
   getCachedSpeech,
+  invalidateDictionary,
+  MissingDictionaryAudioError,
   onPronunciationCacheReset,
   type CachedAudio,
 } from "./pronunciation-cache";
@@ -57,23 +59,28 @@ export class PronunciationSession {
     const word = text.trim();
     if (!word) throw new Error("Empty text");
     const source = getDictionarySourcePreference();
-    let candidates: Clip[] = [];
-    if (mode !== "speech") {
+    let refreshed = false;
+    const lookupClips = async (): Promise<Clip[] | null> => {
       try {
-        const result = await getCachedDictionary(word, source);
+        const result = await getCachedDictionary(word, source, { skipStored: refreshed });
         const variants = mode === "exact"
           ? [variant]
           : [variant, getAlternatePronunciationVariant(variant)];
-        candidates = variants.flatMap((accent) => result.audio[accent]
+        return variants.flatMap((accent) => result.audio[accent]
           ? [{ url: result.audio[accent], variant: accent }]
           : []);
       } catch (error) {
-        if (!current()) return null;
-        if (isAuthenticationError(error)) throw error;
+        if (current() && isAuthenticationError(error)) throw error;
+        return null;
       }
-    }
-    for (const clip of candidates) {
+    };
+    let candidates = mode === "speech" ? [] : (await lookupClips() ?? []);
+    const tried = new Set<string>();
+    while (candidates.length) {
       if (!current()) return null;
+      const clip = candidates.shift()!;
+      if (tried.has(clip.url)) continue;
+      tried.add(clip.url);
       let cached: CachedAudio | undefined;
       try {
         cached = await getCachedDictionaryAudio(clip.url);
@@ -84,6 +91,15 @@ export class PronunciationSession {
         if (!current()) return null;
         if (isAutoplayError(error)) throw error;
         cached?.invalidate();
+        if (error instanceof MissingDictionaryAudioError) {
+          await invalidateDictionary(word, source);
+          if (!current()) return null;
+          // Refresh once, keeping the old alternate if the lookup itself fails.
+          if (!refreshed) {
+            refreshed = true;
+            candidates = await lookupClips() ?? candidates;
+          }
+        }
       }
     }
     if (!current()) return null;

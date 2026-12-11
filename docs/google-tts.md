@@ -121,6 +121,14 @@ keeps the Blob URLs available for replay. Signing out or changing accounts clear
 the cache and revokes its URLs. Reloading the tab also clears its in-memory cache.
 A browser autoplay denial prompts a click and reuses the downloaded audio.
 
+IndexedDB keeps IPA and relative dictionary audio paths across page loads for
+the signed-in user, keyed by user ID, source and normalized word. The maximum
+lifetime is seven days, or five minutes for an empty lookup, capped by the
+server's `expiresAt`. Signing out or changing accounts removes the previous
+user's entries. If IndexedDB is unavailable, the in-memory cache and API still
+work. Audio bytes and TTS requests stay out of IndexedDB. Public dictionary
+recordings can also be reused from the browser HTTP cache for up to 30 days.
+
 ## Verification
 
 Run `npm test` at the repository root and build backend/frontend. Automated

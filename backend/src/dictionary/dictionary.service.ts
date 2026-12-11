@@ -21,6 +21,7 @@ export class DictionaryService {
   private readonly timeoutMs = Number(
     process.env.DICTIONARY_BACKEND_TIMEOUT_MS || 9000,
   );
+  private readonly pending = new Map<string, Promise<PublicDictionaryLookupResult>>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -29,6 +30,23 @@ export class DictionaryService {
     preferences: DictionaryPreferences = {
       source: 'cambridge',
     },
+  ): Promise<PublicDictionaryLookupResult> {
+    const key = `${preferences.source}:${normalizedWord}`;
+    const existing = this.pending.get(key);
+    if (existing) return existing;
+
+    const request = this.loadEntry(normalizedWord, preferences);
+    this.pending.set(key, request);
+    try {
+      return await request;
+    } finally {
+      this.pending.delete(key);
+    }
+  }
+
+  private async loadEntry(
+    normalizedWord: string,
+    preferences: DictionaryPreferences,
   ): Promise<PublicDictionaryLookupResult> {
     const cached = await this.prisma.dictionaryEntry.findUnique({
       where: {
@@ -39,15 +57,18 @@ export class DictionaryService {
       },
     });
 
-    const cachedPayload = cached?.payload as unknown as InternalDictionaryLookupResult | undefined;
-    const emptyCacheIsFresh = cachedPayload && this.hasEntryData(cachedPayload)
-      ? true
-      : cached?.updatedAt && Date.now() - cached.updatedAt.getTime() < EMPTY_CACHE_TTL_MS;
-    if (cached && this.isCacheFresh(cached.expiresAt) && emptyCacheIsFresh) {
-      return {
-        ...(cached.payload as unknown as InternalDictionaryLookupResult),
-        cached: true,
-      };
+    if (cached) {
+      const payload = cached.payload as unknown as InternalDictionaryLookupResult;
+      // Older empty entries may have a much later expiry in the database.
+      const deadline = this.hasEntryData(payload)
+        ? cached.expiresAt
+        : new Date(Math.min(
+            cached.updatedAt.getTime() + EMPTY_CACHE_TTL_MS,
+            cached.expiresAt?.getTime() ?? Infinity,
+          ));
+      if (!deadline || deadline.getTime() > Date.now()) {
+        return { ...payload, cached: true, expiresAt: deadline?.toISOString() ?? null };
+      }
     }
 
     const internalResult = await this.fetchLookup(normalizedWord, preferences);
@@ -82,7 +103,23 @@ export class DictionaryService {
     return {
       ...publicPayload,
       cached: false,
+      expiresAt: expiresAt?.toISOString() ?? null,
     };
+  }
+
+  async expireAudioReferences(id: string) {
+    const path = `/dictionary/audio/${id}`;
+    // A recording may be shared by multiple spellings or accents. Only expire
+    // entries that still point at it, even if a newer lookup just completed.
+    await this.prisma.dictionaryEntry.updateMany({
+      where: {
+        OR: [
+          { payload: { path: ['audio', 'uk'], equals: path } },
+          { payload: { path: ['audio', 'us'], equals: path } },
+        ],
+      },
+      data: { expiresAt: new Date(0) },
+    });
   }
 
   findAudio(id: string) {
@@ -183,10 +220,6 @@ export class DictionaryService {
     });
 
     return `/dictionary/audio/${id}`;
-  }
-
-  private isCacheFresh(expiresAt: Date | null) {
-    return !expiresAt || expiresAt.getTime() > Date.now();
   }
 
   private hasEntryData(result: InternalDictionaryLookupResult) {

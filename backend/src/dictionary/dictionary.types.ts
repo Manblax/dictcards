@@ -36,4 +36,5 @@ export interface InternalDictionaryLookupResult {
 
 export interface PublicDictionaryLookupResult extends InternalDictionaryLookupResult {
   cached: boolean;
+  expiresAt: string | null;
 }

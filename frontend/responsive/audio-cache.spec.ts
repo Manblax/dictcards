@@ -22,9 +22,40 @@ test.beforeEach(async ({ page }) => {
   await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
   await page.addInitScript(() => {
     localStorage.setItem("token", "responsive-test");
-    localStorage.setItem("user", JSON.stringify({ id: "test", username: "tester", email: "test@example.com" }));
+    if (!localStorage.getItem("user")) {
+      localStorage.setItem("user", JSON.stringify({ id: "test", username: "tester", email: "test@example.com" }));
+    }
     localStorage.setItem("preferred-pronunciation-variant", "uk");
   });
+});
+
+test("isolates accounts and stops reusing IPA at the server deadline", async ({ page }) => {
+  const start = Date.now();
+  await page.clock.setFixedTime(new Date(start));
+  let lookups = 0;
+  await page.route("**/dictionary/lookup?**", route => {
+    const word = new URL(route.request().url()).searchParams.get("word");
+    if (word === "carry on") lookups++;
+    return route.fulfill({ json: {
+      word, normalizedWord: word, definitions: [], ipa: { uk: `/entry-${lookups}/` },
+      audio: {}, cached: true, expiresAt: new Date(start + 60000).toISOString(),
+    } });
+  });
+  const row = page.locator(".module-term-body").first();
+  async function visit(expected: number) {
+    await page.goto("/module/responsive");
+    await row.scrollIntoViewIfNeeded();
+    await expect(row.getByLabel("UK транскрипция", { exact: true })).toHaveText(`/entry-${expected}/`);
+    expect(lookups).toBe(expected);
+  }
+  await visit(1);
+  await visit(1);
+  await page.evaluate(() => localStorage.setItem("user", JSON.stringify({ id: "other", username: "other" })));
+  await visit(2);
+  await page.clock.setFixedTime(new Date(start + 59000));
+  await visit(2);
+  await page.clock.setFixedTime(new Date(start + 60000));
+  await visit(3);
 });
 
 test("keeps accent labels and transcriptions in place while audio loads", async ({ page }) => {
@@ -70,7 +101,7 @@ test("keeps accent labels and transcriptions in place while audio loads", async 
   }
 });
 
-test("reuses transcription lookup and audio across replay and study navigation until refresh", async ({ page }) => {
+test("reuses audio within the tab and pronunciation metadata even after reload", async ({ page }) => {
   let lookups = 0;
   let downloads = 0;
   let speech = 0;
@@ -78,7 +109,7 @@ test("reuses transcription lookup and audio across replay and study navigation u
     const word = new URL(route.request().url()).searchParams.get("word");
     if (word === "carry on") lookups++;
     return route.fulfill({ json: {
-      word, normalizedWord: word, definitions: [], ipa: { uk: "/ˌkæri ˈɒn/" },
+      word, normalizedWord: word, definitions: [], ipa: { uk: "/ˌkæri ˈɒn/" }, expiresAt: null,
       audio: { uk: "/dictionary/audio/carry-on-uk", us: "/dictionary/audio/carry-on-us" }, cached: true,
     } });
   });
@@ -122,8 +153,70 @@ test("reuses transcription lookup and audio across replay and study navigation u
   await expect.poll(() => downloads).toBe(2);
 
   await page.reload();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row.getByLabel("UK транскрипция", { exact: true })).toHaveText("/ˌkæri ˈɒn/");
+  expect(downloads).toBe(2);
   await uk.click();
+  // Playwright routing disables the browser HTTP cache, unlike a normal visit.
   await expect.poll(() => downloads).toBe(3);
-  expect(lookups).toBe(2);
+  await expect(uk).toBeEnabled();
+  expect(lookups).toBe(1);
   expect(speech).toBe(0);
+});
+
+test("separates sources, refreshes a removed recording once and clears saved lookups on logout", async ({ page }) => {
+  const lookups: string[] = [];
+  const downloads: string[] = [];
+  let clip = "old";
+  await page.route("**/dictionary/lookup?**", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const source = params.get("source")!;
+    const word = params.get("word");
+    if (word === "carry on") lookups.push(source);
+    return route.fulfill({ json: {
+      word, normalizedWord: word, definitions: [], ipa: { uk: `/${source}/` },
+      audio: { uk: `/dictionary/audio/${clip}` }, cached: true,
+      expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    } });
+  });
+  await page.route("**/dictionary/audio/**", route => {
+    const id = route.request().url().split("/").pop()!;
+    downloads.push(id);
+    return id === "old"
+      ? route.fulfill({ status: 404 })
+      : route.fulfill({ contentType: "audio/wav", body: recording() });
+  });
+  const row = page.locator(".module-term-body").first();
+  const uk = row.getByRole("button", { name: "Воспроизвести UK произношение: carry on" });
+  async function visit(source: string) {
+    await page.evaluate(value => localStorage.setItem("preferred-dictionary-source", value), source);
+    await page.goto("/module/responsive");
+    await row.scrollIntoViewIfNeeded();
+    await expect(row.getByLabel("UK транскрипция", { exact: true })).toHaveText(`/${source}/`);
+  }
+  await page.goto("/module/responsive");
+  await row.scrollIntoViewIfNeeded();
+  await expect(row.getByLabel("UK транскрипция", { exact: true })).toHaveText("/cambridge/");
+  await visit("oxford");
+  await visit("cambridge");
+  expect(lookups).toEqual(["cambridge", "oxford"]);
+  expect(downloads).toHaveLength(0);
+
+  clip = "new";
+  await uk.click();
+  await expect(uk).toBeEnabled();
+  expect(downloads).toEqual(["old", "new"]);
+  await visit("cambridge");
+  await uk.click();
+  await expect(uk).toBeEnabled();
+  expect(downloads).toEqual(["old", "new", "new"]);
+  expect(lookups).toEqual(["cambridge", "oxford", "cambridge"]);
+
+  await page.getByRole("button", { name: "Меню пользователя" }).click();
+  await page.getByRole("button", { name: "Выйти" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
+  await visit("oxford");
+  await visit("cambridge");
+  expect(lookups.slice(3)).toEqual(["oxford", "cambridge"]);
 });

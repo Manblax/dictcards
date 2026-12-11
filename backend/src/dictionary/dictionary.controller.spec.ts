@@ -27,4 +27,28 @@ describe('DictionaryController', () => {
       NotFoundException,
     );
   });
+
+  it.each([404, 410])('invalidates confirmed missing upstream audio (%i)', async (status) => {
+    const service = {
+      findAudio: jest.fn().mockResolvedValue({ sourceUrl: 'https://example.com/run.mp3' }),
+      fetchAudio: jest.fn().mockResolvedValue({ ok: false, status }),
+      expireAudioReferences: jest.fn(),
+    };
+    const res = { setHeader: jest.fn() };
+    await expect(new DictionaryController(service as any).audio('run', res as any))
+      .rejects.toMatchObject({ status: 404 });
+    expect(service.expireAudioReferences).toHaveBeenCalledWith('run');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+
+  it.each([403, 429, 503])('preserves audio references on upstream failure (%i)', async (status) => {
+    const service = {
+      findAudio: jest.fn().mockResolvedValue({ sourceUrl: 'https://example.com/run.mp3' }),
+      fetchAudio: jest.fn().mockResolvedValue({ ok: false, status }),
+      expireAudioReferences: jest.fn(),
+    };
+    await expect(new DictionaryController(service as any).audio('run', {} as any))
+      .rejects.toMatchObject({ status: 502 });
+    expect(service.expireAudioReferences).not.toHaveBeenCalled();
+  });
 });

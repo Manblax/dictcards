@@ -1,5 +1,7 @@
 "use client";
 
+import { clearStoredPronunciations } from "./pronunciation-store";
+
 const TOKEN_COOKIE_NAME = "token";
 const TOKEN_MAX_AGE_SECONDS = 60 * 60;
 export const AUTH_STATE_CHANGE_EVENT = "auth-state-change";
@@ -56,6 +58,8 @@ export function getStoredUser(): AuthUser | null {
 }
 
 export function persistAuthSession(token: string, user: AuthUser) {
+  const previous = getStoredUser()?.id;
+  if (previous && previous !== user.id) void clearStoredPronunciations(previous);
   localStorage.setItem("token", token);
   localStorage.setItem("user", JSON.stringify(user));
   setTokenCookie(token);
@@ -63,6 +67,8 @@ export function persistAuthSession(token: string, user: AuthUser) {
 }
 
 export function clearAuthSession() {
+  const previous = getStoredUser()?.id;
+  if (previous) void clearStoredPronunciations(previous);
   localStorage.removeItem("token");
   localStorage.removeItem("user");
   clearTokenCookie();

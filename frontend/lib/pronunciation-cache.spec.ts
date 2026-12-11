@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAuthSession, persistAuthSession } from "./auth";
 import { DICTIONARY_SOURCE_SETTING_KEY } from "./dictionary-settings";
+import * as store from "./pronunciation-store";
 import {
   clearPronunciationCache,
   getCachedDictionary,
@@ -44,6 +45,91 @@ describe("tab pronunciation cache", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(vi.mocked(fetch).mock.calls[1][0]).toContain("source=oxford");
     expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("stores only pronunciation data for the current user, word and dictionary", async () => {
+    vi.useFakeTimers();
+    const save = vi.spyOn(store, "writePronunciation");
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      ...entry, expiresAt: null, definitions: [{ text: "an activity" }], suggestedDefinition: "an activity",
+    }));
+    await getCachedDictionary("  WORK ", "oxford");
+    const deadline = Date.now() + 7 * 86400000;
+    expect(save).toHaveBeenCalledExactlyOnceWith(["one", "oxford", "work"], { ...entry, expiresAt: deadline });
+    vi.setSystemTime(deadline - 1);
+    await getCachedDictionary("work", "oxford");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(deadline);
+    await getCachedDictionary("work", "oxford");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("caps memory and persistent storage at the server deadline", async () => {
+    vi.useFakeTimers();
+    const expiresAt = Date.now() + 15000;
+    const save = vi.spyOn(store, "writePronunciation");
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      ...entry, expiresAt: new Date(expiresAt).toISOString(),
+    }));
+    await getCachedDictionary("work");
+    expect(save).toHaveBeenCalledWith(["one", "cambridge", "work"], { ...entry, expiresAt });
+    vi.setSystemTime(expiresAt);
+    await getCachedDictionary("work");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("expires empty results in five minutes and does not extend saved entries on read", async () => {
+    vi.useFakeTimers();
+    const empty = { ipa: {}, audio: {} };
+    const expiresAt = Date.now() + 300000;
+    const save = vi.spyOn(store, "writePronunciation");
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...empty, expiresAt: null }));
+    await getCachedDictionary("work");
+    expect(save).toHaveBeenCalledWith(["one", "cambridge", "work"], { ...empty, expiresAt });
+    clearPronunciationCache();
+    vi.setSystemTime(expiresAt - 1000);
+    vi.spyOn(store, "readPronunciation").mockResolvedValueOnce({ ...empty, expiresAt });
+    expect(await getCachedDictionary("work")).toEqual(empty);
+    expect(save).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(expiresAt);
+    expect(await getCachedDictionary("work")).toEqual(entry);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("never persists a token as a user key and works if IndexedDB is unavailable", async () => {
+    const open = vi.fn(() => { throw new DOMException("Disabled", "SecurityError"); });
+    vi.stubGlobal("indexedDB", { open });
+    const save = vi.spyOn(store, "writePronunciation");
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ ...entry, expiresAt: null }));
+    localStorage.removeItem("user");
+    expect(await getCachedDictionary("work")).toEqual(entry);
+    expect(open).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    persistAuthSession("token-one", user);
+    expect(await getCachedDictionary("work")).toEqual(entry);
+    expect(open).toHaveBeenCalled();
+    expect(await getCachedDictionary("work")).toEqual(entry);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("purges the previous account on logout and switch, retaining it on token refresh", async () => {
+    const purge = vi.spyOn(store, "clearStoredPronunciations");
+    persistAuthSession("refreshed", user);
+    expect(purge).not.toHaveBeenCalled();
+    persistAuthSession("new", { ...user, id: "two" });
+    clearAuthSession();
+    expect(purge.mock.calls).toEqual([["one"], ["two"]]);
+  });
+
+  it("does not start a lookup after logout during an IndexedDB read", async () => {
+    const pending = deferred<undefined>();
+    const read = vi.spyOn(store, "readPronunciation").mockReturnValueOnce(pending.promise);
+    const lookup = getCachedDictionary("work");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    clearAuthSession();
+    pending.resolve(undefined);
+    await expect(lookup).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("deduplicates pending downloads by absolute audio URL", async () => {
@@ -112,14 +198,17 @@ describe("tab pronunciation cache", () => {
   it("rejects late dictionary and audio responses after logout without replacing newer entries", async () => {
     const dictionary = deferred<Response>();
     const recording = deferred<Response>();
-    vi.mocked(fetch).mockReturnValueOnce(dictionary.promise).mockReturnValueOnce(recording.promise);
+    const delay = (url: RequestInfo | URL) => String(url).includes("/dictionary/lookup")
+      ? dictionary.promise : recording.promise;
+    vi.mocked(fetch).mockImplementationOnce(delay).mockImplementationOnce(delay);
+    const save = vi.spyOn(store, "writePronunciation");
     const pending = Promise.allSettled([getCachedDictionary("work"), getCachedSpeech("work", "uk")]);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     clearAuthSession();
     persistAuthSession("new-token", { ...user, id: "two" });
     const newEntry = await getCachedDictionary("work");
     const newClip = await getCachedSpeech("work", "uk");
-    dictionary.resolve(Response.json(entry));
+    dictionary.resolve(Response.json({ ...entry, expiresAt: null }));
     recording.resolve(new Response("old audio"));
     expect(await pending).toEqual([
       { status: "rejected", reason: expect.objectContaining({ name: "AbortError" }) },
@@ -128,6 +217,7 @@ describe("tab pronunciation cache", () => {
     expect(await getCachedDictionary("work")).toBe(newEntry);
     expect(await getCachedSpeech("work", "uk")).toBe(newClip);
     expect(fetch).toHaveBeenCalledTimes(4);
+    expect(save).not.toHaveBeenCalled();
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   });
 

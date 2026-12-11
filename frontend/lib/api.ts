@@ -18,6 +18,7 @@ export interface DictionaryDefinition {
 export interface DictionaryLookupResult {
   word: string;
   normalizedWord: string;
+  expiresAt?: string | null;
   suggestedDefinition: string | null;
   definitions: DictionaryDefinition[];
   ipa: {

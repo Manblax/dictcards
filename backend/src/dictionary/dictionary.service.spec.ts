@@ -31,6 +31,7 @@ describe('DictionaryService', () => {
       dictionaryEntry: {
         findUnique: jest.fn(),
         upsert: jest.fn(),
+        updateMany: jest.fn(),
       },
       dictionaryAudio: {
         findUnique: jest.fn(),
@@ -43,15 +44,22 @@ describe('DictionaryService', () => {
   });
 
   it('returns fresh cache without calling dictionary-service', async () => {
+    const expiresAt = new Date(Date.now() + 60000);
     prisma.dictionaryEntry.findUnique.mockResolvedValue({
       payload: { ...lookupPayload, audio: { uk: '/dictionary/audio/cached' } },
-      expiresAt: new Date(Date.now() + 1000),
+      expiresAt,
     });
 
     const result = await service.lookup('run');
 
     expect(result.cached).toBe(true);
+    expect(result.expiresAt).toBe(expiresAt.toISOString());
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reports an unlimited lifetime for nonempty entries without an expiry', async () => {
+    prisma.dictionaryEntry.findUnique.mockResolvedValue({ payload: lookupPayload, expiresAt: null });
+    expect((await service.lookup('run')).expiresAt).toBeNull();
   });
 
   it('calls dictionary-service on cache miss and stores the normalized payload', async () => {
@@ -76,9 +84,54 @@ describe('DictionaryService', () => {
       }),
     );
     expect(prisma.dictionaryEntry.upsert).toHaveBeenCalled();
+    expect(result.expiresAt).toBe(
+      prisma.dictionaryEntry.upsert.mock.calls[0][0].create.expiresAt.toISOString(),
+    );
+  });
+
+  it('coalesces concurrent misses by word and source and releases completed requests', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => lookupPayload });
+    const [first, second] = await Promise.all([
+      service.lookup('run'), service.lookup('run', { source: 'cambridge' }),
+      service.lookup('run', { source: 'oxford' }), service.lookup('apple'),
+    ]);
+    expect(first).toEqual(second);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(prisma.dictionaryEntry.upsert).toHaveBeenCalledTimes(3);
+    await service.lookup('run');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('retries after a shared lookup fails', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ ok: true, json: async () => lookupPayload });
+    const pair = await Promise.allSettled([service.lookup('run'), service.lookup('run')]);
+    expect(pair.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    await expect(service.lookup('run')).resolves.toMatchObject({ cached: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('expires only entries that still reference the missing recording in either accent', async () => {
+    await service.expireAudioReferences('gone');
+    expect(prisma.dictionaryEntry.updateMany).toHaveBeenCalledWith({
+      where: { OR: [
+        { payload: { path: ['audio', 'uk'], equals: '/dictionary/audio/gone' } },
+        { payload: { path: ['audio', 'us'], equals: '/dictionary/audio/gone' } },
+      ] },
+      data: { expiresAt: new Date(0) },
+    });
   });
 
   const empty = { ...lookupPayload, definitions: [], suggestedDefinition: null, ipa: {}, audio: {}, sources: {} };
+
+  it('exposes only the remaining five-minute lifetime of a legacy empty result', async () => {
+    const updatedAt = new Date(Date.now() - 4 * 60000);
+    prisma.dictionaryEntry.findUnique.mockResolvedValue({
+      payload: empty, expiresAt: new Date(Date.now() + 86400000), updatedAt,
+    });
+    const result = await service.lookup('unknown');
+    expect(result.expiresAt).toBe(new Date(updatedAt.getTime() + 5 * 60000).toISOString());
+  });
 
   it('refreshes legacy empty results even when their old 30-day expiry has not passed', async () => {
     prisma.dictionaryEntry.findUnique.mockResolvedValue({

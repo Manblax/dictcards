@@ -311,7 +311,38 @@ describe("PronunciationSession", () => {
     expect(created).toEqual(["blob:tts"]);
     await session.play("apple", "uk", "exact");
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(lookupDictionary).toHaveBeenCalledTimes(1);
     expect(created).toEqual(["blob:tts", "blob:/uk"]);
+  });
+
+  it.each([404, 410])("refreshes a missing recording (%i) once and caches the new URL", async status => {
+    vi.mocked(lookupDictionary)
+      .mockResolvedValueOnce({ ...definitionWithoutAudio("cambridge"), audio: { uk: "/old" } })
+      .mockResolvedValueOnce({ ...definitionWithoutAudio("cambridge"), audio: { uk: "/new" } });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status }));
+    await session.play("apple", "uk", "exact");
+    await session.play("apple", "uk", "exact");
+    expect(lookupDictionary).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/old", "/new"]);
+    expect(created).toEqual(["blob:/new", "blob:/new"]);
+    expect(synthesizeSpeech).not.toHaveBeenCalled();
+  });
+
+  it("does not loop on a stale URL and respects the explicit accent", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 404 }));
+    await session.play("apple", "uk", "exact");
+    expect(lookupDictionary).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(synthesizeSpeech).toHaveBeenCalledExactlyOnceWith("apple", "uk");
+  });
+
+  it("can still use the alternate after an unsuccessful refresh", async () => {
+    vi.mocked(lookupDictionary)
+      .mockResolvedValueOnce({ ...definitionWithoutAudio("cambridge"), audio: { uk: "/old", us: "/us" } })
+      .mockRejectedValueOnce({ status: 502 });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 404 }));
+    expect(await session.play("apple", "uk", "dictionary")).toBe("us");
+    expect(created).toEqual(["blob:/us"]);
   });
 
   it("stops active playback and releases audio on logout", async () => {
