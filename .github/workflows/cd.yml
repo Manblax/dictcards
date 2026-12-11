@@ -16,33 +16,49 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
-  group: cd-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: cd-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
   publish:
     name: Publish ${{ matrix.name }}
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend: ${{ steps.digest.outputs.backend }}
+      dictionary: ${{ steps.digest.outputs.dictionary }}
+      frontend: ${{ steps.digest.outputs.frontend }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Backend
             image: backend
+            output: backend
             context: backend
             dockerfile: backend/Dockerfile
             build_args: ""
           - name: Dictionary Service
             image: dictionary-service
+            output: dictionary
             context: dictionary-service
             dockerfile: dictionary-service/Dockerfile
             build_args: ""
           - name: Frontend
             image: frontend
+            output: frontend
             context: frontend
             dockerfile: frontend/Dockerfile
             build_args: |
@@ -53,10 +69,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Get short tag for manual deployments
+        id: revision
+        run: echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Validate production frontend URL
         if: ${{ matrix.image == 'frontend' }}
@@ -87,18 +108,70 @@ jobs:
         with:
           images: ghcr.io/manblax/dictcards-${{ matrix.image }}
           tags: |
-            type=sha,prefix=sha-
+            type=raw,value=sha-${{ env.RELEASE_SHA }}
+            type=raw,value=sha-${{ steps.revision.outputs.short }}
             type=ref,event=tag
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref_name == github.event.repository.default_branch && env.RELEASE_SHA == github.sha }}
 
       - name: Build and publish image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
           build-args: ${{ matrix.build_args }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: Record published digest
+        id: digest
+        run: echo "${{ matrix.output }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy dictcards.com
+    needs: publish
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: read
+    environment:
+      name: production
+      url: https://dictcards.com
+    concurrency:
+      group: dictcards-production
+      cancel-in-progress: false
+    steps:
+      - name: Deploy the three verified images over SSH
+        env:
+          BACKEND: ${{ needs.publish.outputs.backend }}
+          DICTIONARY: ${{ needs.publish.outputs.dictionary }}
+          FRONTEND: ${{ needs.publish.outputs.frontend }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          HOST_KEY: ${{ vars.VPS_KNOWN_HOSTS }}
+          DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+          PULL_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/known_hosts"; rmdir "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          printf '%s\n' "$HOST_KEY" > "$dir/known_hosts"
+          unset DEPLOY_KEY
+          for digest in "$BACKEND" "$DICTIONARY" "$FRONTEND"; do
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          done
+          printf '%s\n' "$RELEASE_SHA" "$BACKEND" "$DICTIONARY" "$FRONTEND" "$GITHUB_ACTOR" "$PULL_TOKEN" |
+            ssh -T -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o UserKnownHostsFile="$dir/known_hosts" -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+              "dictcards-deploy@$VPS_HOST" deploy

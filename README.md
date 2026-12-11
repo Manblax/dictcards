@@ -328,7 +328,7 @@ dictcards/
 
 | Конфигурация | Образы и адреса | Обновление |
 | --- | --- | --- |
-| `docker-compose.vps.yml` | Сборка на сервере; один домен или IP для frontend и API | `./scripts/deploy-vps.sh`, окружение `.env.vps` |
+| `docker-compose.vps.yml` | Образы из GHCR для dictcards.com или ручная сборка на VPS, общий адрес frontend и API | [Автодеплой из main](docs/vps.md#автодеплой) или `./scripts/deploy-vps.sh`, окружение `.env.vps` |
 | `docker-compose.production.yml` | Готовые образы GHCR с тегом `sha-*`; настройки `FRONTEND_HOST` и `API_HOST` | `./scripts/deploy-production.sh .env.production` |
 
 Текущий VPS описан в [инструкции развёртывания по IP или домену](docs/vps.md).
@@ -337,7 +337,7 @@ dictcards/
 Compose-файла не переносит данные. `docker-compose.tts.yml` — дополнительный
 overlay для ADC credentials, а не самостоятельный стек.
 
-Следующие команды относятся к варианту GHCR. Он использует образы с `sha-*` тегами,
+Следующие команды относятся к `docker-compose.production.yml`. Он использует образы с `sha-*` тегами,
 закрытую Docker-сеть, Nginx и Let’s Encrypt. Публично доступны только порты 80
 и 443.
 

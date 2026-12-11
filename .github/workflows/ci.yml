@@ -126,6 +126,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test VPS release and rollback
+        run: |
+          bash -n scripts/install-vps-cd.sh
+          ./scripts/test-release-vps.sh
+
       - name: Validate production Compose
         run: |
           docker compose \
