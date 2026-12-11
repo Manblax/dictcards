@@ -18,13 +18,59 @@ function recording() {
   return wav;
 }
 
-test("reuses transcription lookup and audio across replay and study navigation until refresh", async ({ page }) => {
+test.beforeEach(async ({ page }) => {
   await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
   await page.addInitScript(() => {
     localStorage.setItem("token", "responsive-test");
     localStorage.setItem("user", JSON.stringify({ id: "test", username: "tester", email: "test@example.com" }));
     localStorage.setItem("preferred-pronunciation-variant", "uk");
   });
+});
+
+test("keeps accent labels and transcriptions in place while audio loads", async ({ page }) => {
+  await page.route("**/dictionary/lookup?**", route => {
+    const word = new URL(route.request().url()).searchParams.get("word");
+    const ipa = word === "carry on" ? { uk: "/ˌkæri ˈɒn/", us: "/ˌkæri ˈɑːn/" } : {};
+    const path = `/dictionary/audio/${word?.replaceAll(" ", "-")}`;
+    return route.fulfill({ json: {
+      word, normalizedWord: word, definitions: [], ipa,
+      audio: { uk: `${path}-uk`, us: `${path}-us` }, cached: true,
+    } });
+  });
+  await page.goto("/module/responsive");
+
+  for (const word of ["carry on", "look up"]) {
+    const group = page.getByRole("group", { name: `Произношение: ${word}`, exact: true });
+    await group.scrollIntoViewIfNeeded();
+    const labels = group.getByText(/^(UK|US|\/.+\/)$/);
+    await expect(labels).toHaveText(word === "carry on" ? ["UK", "/ˌkæri ˈɒn/", "US", "/ˌkæri ˈɑːn/"] : ["UK", "US"]);
+    const positions = () => labels.evaluateAll(elements => elements.map(element => {
+      const { x, y } = element.getBoundingClientRect();
+      return { text: element.textContent, x, y: y + window.scrollY };
+    }));
+
+    for (const accent of ["UK", "US"]) {
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      await page.route("**/dictionary/audio/**", async route => {
+        await pending;
+        await route.fulfill({ contentType: "audio/wav", body: recording() });
+      }, { times: 1 });
+
+      const button = group.getByRole("button", { name: `Воспроизвести ${accent} произношение: ${word}` });
+      const before = await positions();
+      await button.click();
+      await expect(button.locator(".loading-spinner")).toBeVisible();
+      const during = await positions();
+      release();
+      await expect(button).toBeEnabled();
+      expect(during).toEqual(before);
+      expect(await positions()).toEqual(before);
+    }
+  }
+});
+
+test("reuses transcription lookup and audio across replay and study navigation until refresh", async ({ page }) => {
   let lookups = 0;
   let downloads = 0;
   let speech = 0;

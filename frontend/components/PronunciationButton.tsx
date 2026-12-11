@@ -122,14 +122,13 @@ function AccentButton({
         aria-label={`Воспроизвести ${label} произношение: ${term}`}
       >
         {!transcription && <span className="font-semibold">{label}</span>}
-        {speech.status === "loading" ? (
-          <span
-            className="loading loading-spinner loading-xs"
-            aria-hidden="true"
-          />
-        ) : (
-          <SpeakerIcon />
-        )}
+        <span className="inline-flex size-5 shrink-0 items-center justify-center">
+          {speech.status === "loading" ? (
+            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+          ) : (
+            <SpeakerIcon />
+          )}
+        </span>
       </button>
       {speech.message && (
         <span role="status" className="sr-only">
