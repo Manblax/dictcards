@@ -1,9 +1,15 @@
 import type { Term } from "@/types/module";
 
-const LEARN_SESSION_VERSION = 1;
+const LEARN_SESSION_VERSION = 2;
+const CHOICE_COUNT = 4;
 
 export const LEARN_STAGE_SIZE = 7;
-export const LEARN_MASTERY_TARGET = 3;
+export const LEARN_MASTERY_TARGET = 2;
+
+function masteryTarget(termCount: number) {
+  // A set too small for multiple choice only needs the written answer.
+  return termCount >= CHOICE_COUNT ? LEARN_MASTERY_TARGET : 1;
+}
 
 export type LearnQuestionMode = "choice" | "written";
 
@@ -75,6 +81,7 @@ export function createLearnStageQueue(
   mastery: Record<string, number>,
   random: () => number = Math.random,
 ): LearnQuestion[] {
+  const target = masteryTarget(terms.length);
   const newTerms = shuffleLearnItems(
     terms.filter((term) => (mastery[term.id] ?? 0) === 0),
     random,
@@ -83,7 +90,7 @@ export function createLearnStageQueue(
     terms.filter(
       (term) =>
         (mastery[term.id] ?? 0) > 0 &&
-        (mastery[term.id] ?? 0) < LEARN_MASTERY_TARGET,
+        (mastery[term.id] ?? 0) < target,
     ),
     random,
   );
@@ -109,7 +116,7 @@ export function createLearnStageQueue(
 
   return selectedTerms.map((term) => {
     const mode: LearnQuestionMode =
-      (mastery[term.id] ?? 0) === 0 && terms.length >= 4
+      (mastery[term.id] ?? 0) === 0 && terms.length >= CHOICE_COUNT
         ? "choice"
         : "written";
 
@@ -121,7 +128,7 @@ export function createLearnStageQueue(
       terms.filter((candidate) => candidate.id !== term.id),
       random,
     )
-      .slice(0, 3)
+      .slice(0, CHOICE_COUNT - 1)
       .map((candidate) => candidate.id);
 
     return {
@@ -186,7 +193,7 @@ export function submitLearnAnswer(
     ? {
         ...state.mastery,
         [term.id]: Math.min(
-          LEARN_MASTERY_TARGET,
+          masteryTarget(Object.keys(state.mastery).length),
           (state.mastery[term.id] ?? 0) + 1,
         ),
       }
@@ -216,6 +223,10 @@ export function continueLearnExercise(
     };
   }
 
+  return finishLearnStage(state);
+}
+
+function finishLearnStage(state: LearnExerciseState): LearnExerciseState {
   const history = [
     ...state.history,
     {
@@ -223,9 +234,9 @@ export function continueLearnExercise(
       attempts: state.currentStageAttempts,
     },
   ];
-  const completed = Object.values(state.mastery).every(
-    (value) => value >= LEARN_MASTERY_TARGET,
-  );
+  const scores = Object.values(state.mastery);
+  const target = masteryTarget(scores.length);
+  const completed = scores.every((value) => value >= target);
 
   return {
     ...state,
@@ -263,14 +274,16 @@ export function startNextLearnStage(
 }
 
 export function getLearnMasteryCount(state: LearnExerciseState) {
-  return Object.values(state.mastery).reduce(
-    (total, value) => total + Math.min(value, LEARN_MASTERY_TARGET),
+  const scores = Object.values(state.mastery);
+  const target = masteryTarget(scores.length);
+  return scores.reduce(
+    (total, value) => total + Math.min(value, target),
     0,
   );
 }
 
 export function getLearnMasteryTotal(termCount: number) {
-  return termCount * LEARN_MASTERY_TARGET;
+  return termCount * masteryTarget(termCount);
 }
 
 export function getLearnProgress(
@@ -344,15 +357,21 @@ export function loadLearnSession(
 
     if (
       !isRecord(payload) ||
-      payload.version !== LEARN_SESSION_VERSION ||
+      (payload.version !== LEARN_SESSION_VERSION && payload.version !== 1) ||
       payload.fingerprint !== getTermsFingerprint(terms) ||
-      !isValidLearnState(payload.state, terms)
+      !isValidLearnState(
+        payload.state,
+        terms,
+        payload.version === 1 ? 3 : masteryTarget(terms.length),
+      )
     ) {
       storage.removeItem(storageKey);
       return null;
     }
 
-    return payload.state;
+    return payload.version === 1
+      ? upgradeLearnSession(payload.state, terms)
+      : payload.state;
   } catch {
     try {
       storage.removeItem(storageKey);
@@ -361,6 +380,40 @@ export function loadLearnSession(
     }
     return null;
   }
+}
+
+function upgradeLearnSession(
+  state: LearnExerciseState,
+  terms: Term[],
+): LearnExerciseState {
+  const target = masteryTarget(terms.length);
+  const mastery = Object.fromEntries(
+    terms.map(({ id }) => [id, Math.min(state.mastery[id], target)]),
+  );
+  const completed = terms.every(({ id }) => mastery[id] === target);
+  if (completed && !state.stageComplete && state.currentStageAttempts.length) {
+    return finishLearnStage({ ...state, mastery });
+  }
+  if (state.stageComplete || completed) {
+    return { ...state, mastery, completed, stageComplete: true, feedback: null };
+  }
+
+  // Keep the current stage and any feedback, skipping obsolete second written attempts.
+  const answered = state.currentIndex + (state.feedback ? 1 : 0);
+  const queue = state.queue.filter(
+    ({ termId }, index) => index < answered || mastery[termId] < target,
+  );
+  if (queue.length > state.currentIndex) return { ...state, mastery, queue };
+
+  // The pending questions were all duplicates, but other terms still need work.
+  return {
+    ...state,
+    mastery,
+    queue: createLearnStageQueue(terms, mastery),
+    currentIndex: 0,
+    currentStageAttempts: [],
+    feedback: null,
+  };
 }
 
 export function clearLearnSession(storage: Storage, moduleId: string) {
@@ -380,6 +433,7 @@ function getTermsFingerprint(terms: Term[]) {
 function isValidLearnState(
   value: unknown,
   terms: Term[],
+  target: number,
 ): value is LearnExerciseState {
   if (!isRecord(value)) {
     return false;
@@ -401,7 +455,7 @@ function isValidLearnState(
     [...validTermIds].every(
       (termId) =>
         isNonNegativeInteger(mastery[termId]) &&
-        (mastery[termId] as number) <= LEARN_MASTERY_TARGET,
+        (mastery[termId] as number) <= target,
     ) &&
     isNonNegativeInteger(value.streak) &&
     Array.isArray(value.currentStageAttempts) &&
@@ -433,7 +487,7 @@ function isValidQuestion(value: unknown, validTermIds: Set<string>) {
     ) &&
     new Set(value.optionTermIds).size === value.optionTermIds.length &&
     (value.mode === "choice"
-      ? value.optionTermIds.length === 4 &&
+      ? value.optionTermIds.length === CHOICE_COUNT &&
         value.optionTermIds.includes(value.termId)
       : value.optionTermIds.length === 0)
   );

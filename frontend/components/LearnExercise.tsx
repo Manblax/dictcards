@@ -279,30 +279,30 @@ function LearnHeader({
             {moduleTitle}
           </p>
         </div>
-        <div className="text-right">
-          <p className="text-xs font-medium text-[var(--app-text-muted)] sm:text-sm">
-            Освоено
-          </p>
-          <p className="font-bold text-[var(--app-text-strong)]">
-            {mastered}/{total}
-          </p>
+        <div className="flex items-center gap-2 sm:gap-4">
+          {state.streak >= 5 && !state.stageComplete && (
+            <div className="whitespace-nowrap rounded-full bg-warning px-2 py-1 text-xs font-bold text-warning-content shadow-sm sm:px-3">
+              <span aria-hidden="true">🔥 </span>
+              {state.streak} подряд
+            </div>
+          )}
+          <div className="text-right">
+            <p className="text-xs font-medium text-[var(--app-text-muted)] sm:text-sm">
+              Освоено
+            </p>
+            <p className="font-bold text-[var(--app-text-strong)]">
+              {mastered}/{total}
+            </p>
+          </div>
         </div>
       </div>
 
-      <div className="relative">
-        <progress
-          className="progress progress-success h-3 w-full"
-          value={progress}
-          max={100}
-          aria-label={`Общий прогресс: ${progress}%`}
-        />
-        {state.streak >= 5 && !state.stageComplete && (
-          <div className="absolute -top-8 right-0 rounded-full bg-warning px-3 py-1 text-xs font-bold text-warning-content shadow-sm">
-            <span aria-hidden="true">🔥 </span>
-            {state.streak} подряд
-          </div>
-        )}
-      </div>
+      <progress
+        className="progress progress-success h-3 w-full"
+        value={progress}
+        max={100}
+        aria-label={`Общий прогресс: ${progress}%`}
+      />
     </header>
   );
 }

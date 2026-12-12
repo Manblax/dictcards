@@ -34,7 +34,7 @@ describe("LearnExercise", () => {
     await user.type(input, "  APPLE  {Enter}");
 
     expect(await screen.findByRole("status")).toHaveTextContent("Верно!");
-    expect(screen.getByLabelText("Общий прогресс: 33%")).toBeInTheDocument();
+    expect(screen.getByLabelText("Общий прогресс: 100%")).toBeInTheDocument();
   });
 
   it("shows the answer after the user is unsure", async () => {
