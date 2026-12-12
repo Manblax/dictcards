@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteModule } from "@/lib/api";
 import ModuleActions from "./ModuleActions";
+import ModuleShareButton from "./ModuleShareButton";
 
-const { push, refresh } = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh }) }));
+const { push, refresh, query } = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), query: new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh }), useSearchParams: () => query }));
 vi.mock("@/lib/api", () => ({ deleteModule: vi.fn() }));
 const terms = [
   { id: "1", term: "pear", definition: "a fruit", image: "/image.png", isFavorite: true },
@@ -16,10 +17,69 @@ describe("module actions and export", () => {
   beforeEach(() => {
     push.mockReset();
     refresh.mockReset();
+    query.delete("starred");
     vi.mocked(deleteModule).mockReset();
     // jsdom does not implement native modal behavior; browser tests cover focus trapping.
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.setAttribute("open", ""); } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) { this.removeAttribute("open"); } });
+  });
+
+  it("shares only the title and importable text for the current tab", async () => {
+    const user = userEvent.setup();
+    const share = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { share });
+    const button = <ModuleShareButton title="Fruit" terms={terms} />;
+    const { rerender } = render(button);
+    await user.click(screen.getByRole("button", { name: "Поделиться" }));
+    expect(share).toHaveBeenCalledExactlyOnceWith({ title: "Fruit", text: "pear\ta fruit\nApple\tanother fruit" });
+    query.set("starred", "1");
+    rerender(<ModuleShareButton title="Fruit" terms={terms} />);
+    await user.click(screen.getByRole("button", { name: "Поделиться избранными карточками" }));
+    expect(share).toHaveBeenLastCalledWith({ title: "Fruit", text: "pear\ta fruit" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not copy or open a dialog when sharing is cancelled", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn();
+    const share = vi.fn().mockRejectedValue(new DOMException("Cancelled", "AbortError"));
+    vi.stubGlobal("navigator", { share, clipboard: { writeText } });
+    render(<ModuleShareButton title="Fruit" terms={terms} />);
+    const button = screen.getByRole("button", { name: "Поделиться" });
+    await user.click(button);
+    expect(share).toHaveBeenCalledOnce();
+    expect(button).toBeEnabled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "unsupported", "denied"])("offers a copyable preview when native sharing is %s", async (reason) => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const share = vi.fn().mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+    vi.stubGlobal("navigator", {
+      share: reason === "missing" ? undefined : share,
+      canShare: () => reason !== "unsupported",
+      clipboard: { writeText },
+    });
+    render(<ModuleShareButton title="Fruit" terms={terms} />);
+    const button = screen.getByRole("button", { name: "Поделиться" });
+    await user.click(button);
+    expect(share).toHaveBeenCalledTimes(reason === "denied" ? 1 : 0);
+    expect(screen.getByRole("dialog", { name: "Поделиться карточками" })).toBeVisible();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Содержание модуля" })).toHaveValue("pear\ta fruit\nApple\tanother fruit");
+    expect(writeText).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Копировать текст" }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("pear\ta fruit\nApple\tanother fruit");
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    expect(button).toHaveFocus();
+  });
+
+  it("disables sharing for an empty selection", () => {
+    query.set("starred", "1");
+    render(<ModuleShareButton title="Fruit" terms={[terms[1]]} />);
+    expect(screen.getByRole("button", { name: /Поделиться/ })).toBeDisabled();
   });
 
   async function openExport(customTerms = terms) {

@@ -5,6 +5,26 @@ test.beforeEach(async ({ page }) => {
   await signIn(page);
 });
 
+test("sharing falls back to a compact, keyboard-accessible text preview", async ({ page }, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { configurable: true, value: undefined });
+  });
+  await page.goto("/module/responsive");
+  const share = page.getByRole("button", { name: "Поделиться", exact: true });
+  await share.click();
+  const dialog = page.getByRole("dialog", { name: "Поделиться карточками" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveValue(/^carry on\tA long definition/);
+  await expect(dialog.getByRole("button", { name: "Копировать текст" })).toBeVisible();
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("module-share.png") });
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await expect(share).toBeFocused();
+  await page.getByRole("tab", { name: /^Избранные/ }).click();
+  await expect(page.getByRole("button", { name: "Поделиться избранными карточками" })).toBeDisabled();
+});
+
 test("export is usable by keyboard on desktop and as a sheet on phones", async ({ page }, info) => {
   await page.goto("/module/responsive");
   const trigger = page.getByRole("button", { name: "Действия с модулем", exact: true });

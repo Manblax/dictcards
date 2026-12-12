@@ -5,12 +5,14 @@ import type { Term } from "@/types/module";
 import { DEFAULT_EXPORT_OPTIONS, formatModuleExport, type ExportOptions } from "@/lib/module-export";
 import ModuleDialog from "./ModuleDialog";
 
-export default function ModuleExportDialog({ terms, onClose, returnFocusRef }: {
+export default function ModuleExportDialog({ terms, onClose, returnFocusRef, mode = "export" }: {
   terms: readonly Term[];
   onClose: () => void;
   returnFocusRef: RefObject<HTMLButtonElement | null>;
+  mode?: "export" | "share";
 }) {
   const id = useId();
+  const sharing = mode === "share";
   const [options, setOptions] = useState(DEFAULT_EXPORT_OPTIONS);
   const [status, setStatus] = useState("");
   const [copying, setCopying] = useState(false);
@@ -43,38 +45,51 @@ export default function ModuleExportDialog({ terms, onClose, returnFocusRef }: {
   }
 
   return (
-    <ModuleDialog labelId={`${id}-title`} className="module-export-dialog" onDismiss={onClose} returnFocusRef={returnFocusRef}>
+    <ModuleDialog
+      labelId={`${id}-title`}
+      className={sharing ? "m-auto max-h-[calc(100dvh-2rem)] w-[min(36rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl" : "module-export-dialog"}
+      onDismiss={onClose}
+      returnFocusRef={returnFocusRef}
+    >
       <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex shrink-0 items-center justify-between gap-4 px-5 py-5 sm:px-8 sm:py-6">
-          <h2 id={`${id}-title`} className="text-2xl font-bold sm:text-3xl">Экспортировать</h2>
-          <button type="button" onClick={onClose} aria-label="Закрыть экспорт" className="btn btn-circle btn-ghost shrink-0 bg-[var(--app-panel-strong)] text-3xl">×</button>
+          <h2 id={`${id}-title`} className="text-2xl font-bold sm:text-3xl">{sharing ? "Поделиться карточками" : "Экспортировать"}</h2>
+          <button type="button" onClick={onClose} aria-label={sharing ? "Закрыть" : "Закрыть экспорт"} className="btn btn-circle btn-ghost shrink-0 bg-[var(--app-panel-strong)] text-3xl">×</button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 sm:px-8 sm:pb-8">
-          <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 sm:gap-10">
-            <SeparatorGroup
-              title="Между термином и определением" name={`${id}-field`}
-              value={options.fieldSeparator} customValue={options.customFieldSeparator}
-              choices={[{ value: "tab", label: "Tab" }, { value: "comma", label: "Запятая" }]}
-              onChange={(fieldSeparator) => update({ fieldSeparator })}
-              onCustomChange={(customFieldSeparator) => update({ fieldSeparator: "custom", customFieldSeparator })}
-            />
-            <SeparatorGroup
-              title="Между строками" name={`${id}-row`}
-              value={options.rowSeparator} customValue={options.customRowSeparator}
-              choices={[{ value: "newline", label: "Разрыв строки" }, { value: "semicolon", label: "Точка с запятой" }]}
-              onChange={(rowSeparator) => update({ rowSeparator })}
-              onCustomChange={(customRowSeparator) => update({ rowSeparator: "custom", customRowSeparator })}
-            />
-          </div>
-          <fieldset className="mt-7">
-            <legend className="mb-4 text-lg font-semibold">Параметры</legend>
-            <label className="flex min-h-11 cursor-pointer items-center gap-3">
-              <input type="checkbox" className="checkbox rounded-sm border-[var(--app-text-strong)]" checked={options.alphabetical} onChange={(event) => update({ alphabetical: event.target.checked })} />
-              В алфавитном порядке
-            </label>
-          </fieldset>
-          <div className="mt-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="max-w-xl text-sm leading-relaxed text-neutral-content sm:text-base">Скопируйте и вставьте приведённый ниже текст. Он защищён от редактирования.</p>
+          {!sharing && (
+            <>
+              <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 sm:gap-10">
+                <SeparatorGroup
+                  title="Между термином и определением" name={`${id}-field`}
+                  value={options.fieldSeparator} customValue={options.customFieldSeparator}
+                  choices={[{ value: "tab", label: "Tab" }, { value: "comma", label: "Запятая" }]}
+                  onChange={(fieldSeparator) => update({ fieldSeparator })}
+                  onCustomChange={(customFieldSeparator) => update({ fieldSeparator: "custom", customFieldSeparator })}
+                />
+                <SeparatorGroup
+                  title="Между строками" name={`${id}-row`}
+                  value={options.rowSeparator} customValue={options.customRowSeparator}
+                  choices={[{ value: "newline", label: "Разрыв строки" }, { value: "semicolon", label: "Точка с запятой" }]}
+                  onChange={(rowSeparator) => update({ rowSeparator })}
+                  onCustomChange={(customRowSeparator) => update({ rowSeparator: "custom", customRowSeparator })}
+                />
+              </div>
+              <fieldset className="mt-7">
+                <legend className="mb-4 text-lg font-semibold">Параметры</legend>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3">
+                  <input type="checkbox" className="checkbox rounded-sm border-[var(--app-text-strong)]" checked={options.alphabetical} onChange={(event) => update({ alphabetical: event.target.checked })} />
+                  В алфавитном порядке
+                </label>
+              </fieldset>
+            </>
+          )}
+          <div className={sharing ? "flex flex-col gap-4" : "mt-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"}>
+            <p className="max-w-xl text-sm leading-relaxed text-neutral-content sm:text-base">
+              {sharing
+                ? "Скопируйте карточки и отправьте их в сообщении. Получатель сможет импортировать текст в DictCards."
+                : "Скопируйте и вставьте приведённый ниже текст. Он защищён от редактирования."}
+            </p>
             <button type="button" className="btn btn-primary shrink-0 rounded-full px-7" disabled={!result.valid || !terms.length || copying} onClick={() => void copy()}>
               {copying ? "Копирование…" : "Копировать текст"}
             </button>
