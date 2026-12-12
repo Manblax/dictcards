@@ -20,6 +20,7 @@ import {
   getExpectedAnswerDifference,
   getSpellOverallProgress,
   getSpellStageAccuracy,
+  isSpellAnswerCorrect,
   loadSpellSession,
   saveSpellSession,
   SPELL_MASTERY_TARGET,
@@ -59,6 +60,7 @@ function SpellExerciseContent({
   const [sessionTerms] = useState(terms);
   const [state, setState] = useState<SpellExerciseState | null>(null);
   const [answer, setAnswer] = useState("");
+  const [autoPlayEnabled, setAutoPlayEnabled] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const termsById = useMemo(
     () => new Map(terms.map((term) => [term.id, term])),
@@ -117,12 +119,11 @@ function SpellExerciseContent({
     state?.correctionTermId &&
       state.correctionTermId === currentTerm?.id,
   );
+  const promptKind = state?.feedback?.kind ?? (isCorrection ? "correction" : "prompt");
   const pronunciation = useSpellPronunciation(
     currentTerm,
-    Boolean(currentTerm && (!state?.feedback || isCorrection)),
-    state
-      ? `${state.stageNumber}:${state.currentIndex}:${isCorrection ? "correction" : "prompt"}`
-      : "loading",
+    autoPlayEnabled && Boolean(currentTerm && !state?.feedback),
+    state ? `${state.stageNumber}:${state.currentIndex}:${promptKind}` : "loading",
   );
 
   if (terms.length === 0) {
@@ -149,6 +150,11 @@ function SpellExerciseContent({
       return;
     }
 
+    // A failed retry on a restored correction stays on the same prompt.
+    if (!isCorrection || isSpellAnswerCorrect(answer, currentTerm.term)) {
+      setAutoPlayEnabled(true);
+    }
+
     setState((current) => {
       if (!current) {
         return current;
@@ -166,6 +172,7 @@ function SpellExerciseContent({
   };
 
   const handleBeginCorrection = () => {
+    setAutoPlayEnabled(true);
     setAnswer("");
     setState((current) =>
       current ? beginSpellCorrection(current) : current,
@@ -174,6 +181,7 @@ function SpellExerciseContent({
 
   const handleRestart = () => {
     clearSpellSession(sessionStorage, sessionId);
+    setAutoPlayEnabled(true);
     setAnswer("");
     setState(createInitialSpellState(sessionTerms));
   };

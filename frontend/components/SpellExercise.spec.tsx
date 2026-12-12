@@ -8,6 +8,8 @@ import {
   type DictionaryLookupResult,
 } from "@/lib/api";
 import {
+  beginSpellCorrection,
+  continueCorrectSpellAnswer,
   createInitialSpellState,
   saveSpellSession,
   submitSpellAnswer,
@@ -32,6 +34,7 @@ const terms: Term[] = [
 ];
 
 const keepOrder = () => 0.999;
+const speakerName = "Воспроизвести произношение ещё раз";
 
 function createLookupResult(
   audio: DictionaryLookupResult["audio"] = {
@@ -83,26 +86,65 @@ describe("SpellExercise", () => {
     );
   });
 
-  it("automatically plays the preferred pronunciation and supports replay", async () => {
+  it("opens silently and plays the preferred pronunciation on demand", async () => {
     const user = userEvent.setup();
     localStorage.setItem(PRONUNCIATION_SETTING_KEY, "us");
     renderExercise();
 
     const input = await screen.findByLabelText("Введите, что слышите");
     expect(input).toHaveFocus();
+    await user.type(input, "ap");
+    expect(lookupDictionary).not.toHaveBeenCalled();
+    expect(playSpy).not.toHaveBeenCalled();
 
+    const speaker = screen.getByRole("button", { name: speakerName });
+    await user.click(speaker);
     await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1));
     expect(lookupDictionary).toHaveBeenCalledWith("apple", { source: "cambridge" });
     expect(getPublicApiUrl).toHaveBeenCalledWith(
       "/dictionary/audio/us-apple",
     );
 
-    await user.click(
-      screen.getByRole("button", {
-        name: "Воспроизвести произношение ещё раз",
-      }),
-    );
+    await user.click(speaker);
     await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(2));
+  });
+
+  it("resumes silently and autoplays the next word after a correct answer", async () => {
+    const user = userEvent.setup();
+    const words = [
+      ...terms,
+      { id: "term-2", term: "Pear", definition: "a sweet fruit" },
+      { id: "term-3", term: "Lemon", definition: "a sour fruit" },
+    ];
+    const first = createInitialSpellState(words, keepOrder);
+    const second = continueCorrectSpellAnswer(
+      submitSpellAnswer(first, words[0], "apple"),
+      words,
+      keepOrder,
+    );
+    saveSpellSession(sessionStorage, "module-1", words, second);
+    renderExercise(words);
+
+    await screen.findByText("a sweet fruit");
+    expect(lookupDictionary).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Введите, что слышите"), "pear{Enter}");
+    await screen.findByText("a sour fruit");
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1));
+    expect(lookupDictionary).toHaveBeenCalledWith("lemon", { source: "cambridge" });
+  });
+
+  it("keeps a restored correction silent until the prompt advances", async () => {
+    const user = userEvent.setup();
+    const incorrect = submitSpellAnswer(createInitialSpellState(terms), terms[0], "pear");
+    saveSpellSession(sessionStorage, "module-1", terms, beginSpellCorrection(incorrect));
+    renderExercise();
+
+    const input = await screen.findByLabelText("Введите правильный ответ ещё раз");
+    await user.type(input, "wrong{Enter}");
+    expect(lookupDictionary).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, "apple{Enter}");
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1));
   });
 
   it("falls back to the alternate pronunciation variant", async () => {
@@ -111,6 +153,7 @@ describe("SpellExercise", () => {
       createLookupResult({ uk: "/dictionary/audio/uk-only" }),
     );
     renderExercise();
+    await userEvent.click(await screen.findByRole("button", { name: speakerName }));
 
     expect(
       await screen.findByText("Используется UK произношение"),
@@ -123,6 +166,7 @@ describe("SpellExercise", () => {
   it("keeps the exercise usable when pronunciation is unavailable", async () => {
     vi.mocked(lookupDictionary).mockResolvedValue(createLookupResult({}));
     renderExercise();
+    await userEvent.click(await screen.findByRole("button", { name: speakerName }));
 
     expect(
       await screen.findByText(
@@ -130,11 +174,7 @@ describe("SpellExercise", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Введите, что слышите")).toBeEnabled();
-    expect(
-      screen.getByRole("button", {
-        name: "Воспроизвести произношение ещё раз",
-      }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: speakerName })).toBeEnabled();
   });
 
   it("requires an incorrect answer to be corrected without adding mastery", async () => {
@@ -158,6 +198,7 @@ describe("SpellExercise", () => {
       "Введите правильный ответ ещё раз",
     );
     expect(correctionInput).toHaveFocus();
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1));
     await user.type(correctionInput, "still wrong{Enter}");
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Ответ пока не совпадает",
@@ -206,6 +247,9 @@ describe("SpellExercise", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Этапов пройдено: 2")).toBeInTheDocument();
     expect(screen.getAllByText("100%")).toHaveLength(3);
+
+    await user.click(screen.getByRole("button", { name: "Пройти заново" }));
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(2));
   });
 
   it("restores saved feedback from the spell session", async () => {
