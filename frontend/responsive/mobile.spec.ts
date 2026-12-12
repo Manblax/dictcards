@@ -1,12 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-
-async function signIn(page: Page) {
-  await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
-  await page.addInitScript(() => {
-    localStorage.setItem("token", "responsive-test");
-    localStorage.setItem("user", JSON.stringify({ id: "test", username: "responsive_tester", email: "responsive@example.com" }));
-  });
-}
+import { signIn } from "./session";
+import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   test.skip(page.viewportSize()!.width >= 640, "Phone-only layout behavior");

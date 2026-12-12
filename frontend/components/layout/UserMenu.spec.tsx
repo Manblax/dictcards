@@ -2,7 +2,8 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AUTH_STATE_CHANGE_EVENT, type AuthUser } from "@/lib/auth";
+import { AUTH_STATE_CHANGE_EVENT, persistAuthSession, type AuthUser } from "@/lib/auth";
+import { testToken } from "@/test/auth-token";
 import UserMenu from "./UserMenu";
 
 const push = vi.fn();
@@ -41,7 +42,7 @@ describe("UserMenu", () => {
   });
 
   it("renders stored user details and settings link", async () => {
-    localStorage.setItem("user", JSON.stringify(storedUser));
+    persistAuthSession(testToken(), storedUser);
 
     render(<UserMenu />);
 
@@ -69,9 +70,7 @@ describe("UserMenu", () => {
 
   it("clears the session and routes to login on logout", async () => {
     const user = userEvent.setup();
-    localStorage.setItem("token", "token-1");
-    localStorage.setItem("user", JSON.stringify(storedUser));
-    document.cookie = "token=token-1; path=/";
+    persistAuthSession(testToken(), storedUser);
 
     render(<UserMenu />);
 

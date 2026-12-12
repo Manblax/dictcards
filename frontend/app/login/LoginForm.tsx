@@ -7,7 +7,7 @@ import AuthInput from "@/components/AuthInput";
 import AuthPasswordInput from "@/components/AuthPasswordInput";
 import YandexAuthButton from "@/components/YandexAuthButton";
 import { getAuthErrorMessage } from "@/lib/auth-error";
-import { login, getGoogleAuthUrl } from "@/lib/api";
+import { login, getGoogleAuthUrl, getModules } from "@/lib/api";
 import { getStoredUser, persistAuthSession } from "@/lib/auth";
 import { resolveSafeRedirect } from "@/lib/navigation";
 
@@ -22,10 +22,22 @@ function LoginPageContent({ showGoogleAuth, socialAuthEnabled = true }: { showGo
   const authError = searchParams.get("error");
 
   useEffect(() => {
-    if (getStoredUser()) {
-      router.replace("/");
+    if (!getStoredUser()) return;
+    if (authError !== "session_expired") {
+      router.replace(redirectTo);
+      return;
     }
-  }, [router]);
+
+    // The rejected cookie may belong to a previous login. Only an API
+    // rejection of the current browser token can invalidate that session.
+    let active = true;
+    getModules(0, 1).then(() => {
+      if (active && getStoredUser()) router.replace(redirectTo);
+    }).catch(() => {
+      // Keep the form available even if the API is temporarily unreachable.
+    });
+    return () => { active = false; };
+  }, [authError, redirectTo, router]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

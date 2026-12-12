@@ -1,31 +1,23 @@
 import ModuleCard from "@/components/ModuleCard";
 import BrandLogo from "@/components/BrandLogo";
-import { getModules } from "@/lib/api";
+import { getModulesForPage } from "@/lib/server-modules";
 import { getServerAuthToken } from "@/lib/server-auth";
-import { Module } from "@/types/module";
 import Link from "next/link";
 
 export default async function Home() {
-  let recentModules: Module[] = [];
   const token = await getServerAuthToken();
-  
-  if (token) {
-    try {
-    recentModules = await getModules(0, 6, { token });
-    } catch (error) {
-      console.error("Failed to fetch modules:", error);
-    }
-  }
-
   if (!token) {
     return <GuestHome />;
   }
+  const recentModules = await getModulesForPage(token, "/", 6);
 
   return (
     <div className="page-container max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
       <section>
         <h2 className="mb-5 text-xl font-bold text-[var(--app-text-strong)] sm:mb-6 sm:text-2xl">Недавние</h2>
-        {recentModules.length > 0 ? (
+        {recentModules === null ? (
+          <p role="alert" className="text-error">Не удалось загрузить модули. Попробуйте ещё раз.</p>
+        ) : recentModules.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {recentModules.map((module) => (
               <ModuleCard key={module.id} module={module} />

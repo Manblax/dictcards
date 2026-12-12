@@ -1,4 +1,5 @@
 import type { Module, Term } from "@/types/module";
+import { SESSION_REJECTED_EVENT, tokenExpiresAt } from "./auth-token";
 import { getDictionarySourcePreference, type DictionarySourcePreference } from "@/lib/dictionary-settings";
 
 const PUBLIC_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
@@ -62,25 +63,28 @@ function getClientToken() {
     return null;
   }
 
-  return localStorage.getItem("token");
+  const token = localStorage.getItem("token");
+  return tokenExpiresAt(token) > Date.now() ? token : null;
 }
 
-function withAuthHeaders(headers?: HeadersInit, token?: string | null) {
-  const finalHeaders = new Headers(headers);
-  const authToken = resolveAuthToken(token);
+export class SessionRejectedError extends Error {}
 
-  if (authToken) {
-    finalHeaders.set("Authorization", `Bearer ${authToken}`);
-  }
-
-  return finalHeaders;
+function isUnauthorized(response: Response) {
+  return response.status === 401 || response.status === 403;
 }
 
 async function apiFetch(path: string, init: RequestInit = {}, token?: string | null) {
-  return fetch(buildApiUrl(path), {
-    ...init,
-    headers: withAuthHeaders(init.headers, token),
-  });
+  const authToken = resolveAuthToken(token);
+  const headers = new Headers(init.headers);
+  if (authToken) headers.set("Authorization", `Bearer ${authToken}`);
+
+  const response = await fetch(buildApiUrl(path), { ...init, headers });
+  // A slow response from an earlier login must not clear a newer session.
+  if (typeof window !== "undefined" && isUnauthorized(response) &&
+      authToken && authToken === localStorage.getItem("token")) {
+    window.dispatchEvent(new Event(SESSION_REJECTED_EVENT));
+  }
+  return response;
 }
 
 export function getGoogleAuthUrl() {
@@ -111,9 +115,7 @@ export async function getModules(
     cache: "no-store",
   }, authToken);
   
-  if (res.status === 401 || res.status === 403) {
-    return [];
-  }
+  if (isUnauthorized(res)) throw new SessionRejectedError();
 
   if (!res.ok) {
     throw new Error("Failed to fetch modules");
@@ -135,6 +137,7 @@ export async function getModule(
   const res = await apiFetch(`/dictcards/${id}`, {
     cache: "no-store",
   }, authToken);
+  if (isUnauthorized(res)) throw new SessionRejectedError();
   
   if (!res.ok) {
     return null;

@@ -37,7 +37,7 @@ Server Components для защищённой загрузки данных и C
 | `/module/[id]/spell` | Server + Client | Написание термина на слух |
 | `/settings` | Client Component | Аккаунт, тема, словарь и произношение |
 
-Защищённые Server Components читают cookie `token`. Если токена нет, они
+Защищённые Server Components читают cookie `token`. Если токен отсутствует или истёк, они
 перенаправляют на `/login?redirect=<route>`. После входа redirect проходит через
 `resolveSafeRedirect`, чтобы исключить внешние URL.
 
@@ -47,7 +47,8 @@ Server Components для защищённой загрузки данных и C
 
 ```text
 Server Component
-  └─ getServerAuthToken()
+  └─ getModuleForPage(id, destination)
+       ├─ getServerAuthToken()
        └─ getModule(id, { token })
             └─ INTERNAL_API_URL
 
@@ -61,9 +62,9 @@ Client Component
 - В браузере используется `NEXT_PUBLIC_API_URL`.
 - Если server-side URL не задан, он наследует публичный URL.
 - `NEXT_PUBLIC_API_URL` в Docker-образе фиксируется во время сборки.
-- `getModules` возвращает пустой список при отсутствии токена или статусе 401/403.
-  `getModule` возвращает `null` при отсутствии токена или любом неуспешном HTTP-статусе.
-  Страница модуля проверяет токен до запроса и вызывает `notFound()`, если запрос вернул `null`.
+- При ответе 401/403 функции `getModules` и `getModule` выбрасывают `SessionRejectedError`.
+  Загрузчики в `lib/server-modules.ts` перенаправляют на страницу входа с адресом возврата.
+  Другие ошибки получения списка показываются на главной, в библиотеке и поиске как сбой загрузки.
 
 ## Авторизация
 
@@ -76,9 +77,11 @@ Backend выдаёт JWT на 60 минут. Frontend хранит одну се
 | `localStorage.user` | User menu и страница настроек |
 | cookie `token` | Server Components |
 
-`persistAuthSession` и `clearAuthSession` из `lib/auth.ts` всегда обновляют оба
-представления токена. `AuthSessionSync` сверяет localStorage и cookie, а затем
-вызывает `router.refresh()`, чтобы серверное дерево увидело актуальную сессию.
+`persistAuthSession` и `clearAuthSession` из `lib/auth.ts` обновляют оба
+представления токена. Cookie истекает в момент `exp` из JWT. `AuthSessionSync`
+восстанавливает её из localStorage только для действующего токена с профилем.
+При истечении срока сессии компонент очищает данные входа и вызывает
+`router.refresh()`. Подпись и отзыв сессии проверяет backend.
 
 Cookie намеренно не является httpOnly, потому что её синхронизирует браузерный
 код. Это архитектурное ограничение текущей версии.
@@ -326,5 +329,3 @@ Firefox и WebKit. Адаптивные тесты используют отде
 
 - Учебная история всех режимов не отправляется на backend и не синхронизируется между
   устройствами или вкладками.
-- Auth cookie и JWT могут устареть независимо; при проблемах с пустыми данными
-  сначала проверяйте согласованность cookie и localStorage.

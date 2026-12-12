@@ -1,3 +1,4 @@
+import { signIn } from "./session";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -7,11 +8,7 @@ async function fitsWidth(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
-  await page.addInitScript(() => {
-    localStorage.setItem("token", "responsive-test");
-    localStorage.setItem("user", JSON.stringify({ id: "test", username: "responsive_tester", email: "responsive@example.com" }));
-  });
+  await signIn(page);
   await page.goto(`/module/inline-${randomUUID()}`);
 });
 

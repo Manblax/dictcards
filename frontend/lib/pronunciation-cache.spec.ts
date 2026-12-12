@@ -1,3 +1,4 @@
+import { testToken } from "../test/auth-token";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAuthSession, persistAuthSession } from "./auth";
 import { DICTIONARY_SOURCE_SETTING_KEY } from "./dictionary-settings";
@@ -21,7 +22,7 @@ function deferred<T>() {
 describe("tab pronunciation cache", () => {
   beforeEach(() => {
     clearPronunciationCache();
-    persistAuthSession("token-one", user);
+    persistAuthSession(testToken(8 * 86400, "token-one"), user);
     let id = 0;
     vi.stubGlobal("URL", class extends URL {
       static createObjectURL = vi.fn(() => `blob:clip-${++id}`);
@@ -105,7 +106,7 @@ describe("tab pronunciation cache", () => {
     expect(await getCachedDictionary("work")).toEqual(entry);
     expect(open).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
-    persistAuthSession("token-one", user);
+    persistAuthSession(testToken(3600, "token-one"), user);
     expect(await getCachedDictionary("work")).toEqual(entry);
     expect(open).toHaveBeenCalled();
     expect(await getCachedDictionary("work")).toEqual(entry);
@@ -114,9 +115,9 @@ describe("tab pronunciation cache", () => {
 
   it("purges the previous account on logout and switch, retaining it on token refresh", async () => {
     const purge = vi.spyOn(store, "clearStoredPronunciations");
-    persistAuthSession("refreshed", user);
+    persistAuthSession(testToken(3600, "refreshed"), user);
     expect(purge).not.toHaveBeenCalled();
-    persistAuthSession("new", { ...user, id: "two" });
+    persistAuthSession(testToken(3600, "new"), { ...user, id: "two" });
     clearAuthSession();
     expect(purge.mock.calls).toEqual([["one"], ["two"]]);
   });
@@ -174,16 +175,16 @@ describe("tab pronunciation cache", () => {
 
   it("keeps entries on same-account token refresh and clears them on account change and logout", async () => {
     const first = await getCachedSpeech("work", "uk");
-    persistAuthSession("refreshed-token", user);
+    persistAuthSession(testToken(3600, "refreshed-token"), user);
     expect(await getCachedSpeech("work", "uk")).toBe(first);
     expect(fetch).toHaveBeenCalledTimes(1);
-    persistAuthSession("token-two", { ...user, id: "two" });
+    persistAuthSession(testToken(3600, "token-two"), { ...user, id: "two" });
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(first.url);
     const second = await getCachedSpeech("work", "uk");
     expect(second.url).not.toBe(first.url);
     clearAuthSession();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(second.url);
-    persistAuthSession("token-two", { ...user, id: "two" });
+    persistAuthSession(testToken(3600, "token-two"), { ...user, id: "two" });
     await getCachedSpeech("work", "uk");
     expect(fetch).toHaveBeenCalledTimes(3);
   });
@@ -205,7 +206,7 @@ describe("tab pronunciation cache", () => {
     const pending = Promise.allSettled([getCachedDictionary("work"), getCachedSpeech("work", "uk")]);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     clearAuthSession();
-    persistAuthSession("new-token", { ...user, id: "two" });
+    persistAuthSession(testToken(3600, "new-token"), { ...user, id: "two" });
     const newEntry = await getCachedDictionary("work");
     const newClip = await getCachedSpeech("work", "uk");
     dictionary.resolve(Response.json({ ...entry, expiresAt: null }));

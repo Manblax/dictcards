@@ -1,7 +1,6 @@
-import { getModule } from "@/lib/api";
-import { getServerAuthToken } from "@/lib/server-auth";
+import { getModuleForPage } from "@/lib/server-modules";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import ModuleActions from "@/components/ModuleActions";
 import ModuleTermList from "@/components/ModuleTermList";
 import { getStudyHref, isStarredStudy, type StudySearchParams } from "@/lib/study-scope";
@@ -16,13 +15,7 @@ interface ModulePageProps {
 export default async function ModulePage({ params, searchParams }: ModulePageProps) {
   const { id } = await params;
   const starredOnly = isStarredStudy(await searchParams);
-  const token = await getServerAuthToken();
-
-  if (!token) {
-    redirect(`/login?redirect=${encodeURIComponent(getStudyHref(id, starredOnly))}`);
-  }
-
-  const module = await getModule(id, { token });
+  const module = await getModuleForPage(id, getStudyHref(id, starredOnly));
 
   if (!module) {
     notFound();

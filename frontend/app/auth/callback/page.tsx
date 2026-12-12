@@ -37,11 +37,12 @@ function AuthCallbackContent() {
       return;
     }
 
-    persistAuthSession(token, {
-      id,
-      username,
-      email,
-    });
+    try {
+      persistAuthSession(token, { id, username, email });
+    } catch {
+      router.replace(`/login?error=${provider}_auth_invalid_response`);
+      return;
+    }
 
     router.replace("/");
     router.refresh();

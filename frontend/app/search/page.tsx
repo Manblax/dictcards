@@ -1,7 +1,6 @@
 import InfiniteModuleList from "@/components/InfiniteModuleList";
-import { getModules } from "@/lib/api";
+import { getModulesForPage } from "@/lib/server-modules";
 import { getServerAuthToken } from "@/lib/server-auth";
-import type { Module } from "@/types/module";
 import { redirect } from "next/navigation";
 
 interface SearchPageProps {
@@ -13,21 +12,12 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   const query = (Array.isArray(params.q) ? params.q[0] : params.q)?.trim() ?? "";
   const token = await getServerAuthToken();
 
+  const destination = `/search?${new URLSearchParams({ q: query })}`;
   if (!token) {
-    const destination = `/search?${new URLSearchParams({ q: query })}`;
     redirect(`/login?redirect=${encodeURIComponent(destination)}`);
   }
 
-  let modules: Module[] = [];
-  let failed = false;
-  if (query) {
-    try {
-      modules = await getModules(0, 20, { token, query });
-    } catch (error) {
-      console.error("Failed to search modules:", error);
-      failed = true;
-    }
-  }
+  const modules = query ? await getModulesForPage(token, destination, 20, query) : [];
 
   return (
     <div className="page-container max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
@@ -35,7 +25,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         <h1 id="search-results-title" className="mb-5 break-words text-xl font-bold text-[var(--app-text-strong)] sm:mb-6 sm:text-2xl">
           {query ? `Результаты поиска: «${query}»` : "Поиск модулей"}
         </h1>
-        {failed ? (
+        {modules === null ? (
           <p role="alert" className="text-error">Не удалось загрузить модули. Попробуйте ещё раз.</p>
         ) : !query ? (
           <p className="text-neutral-content">Введите название модуля в поле поиска.</p>

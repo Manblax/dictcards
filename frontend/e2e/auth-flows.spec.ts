@@ -1,5 +1,10 @@
+import { testToken } from "../test/auth-token";
 import { expect, test } from "@playwright/test";
 
+const loginToken = testToken(3600, "login");
+const registerToken = testToken(3600, "register");
+const googleToken = testToken(3600, "google");
+const yandexToken = testToken(3600, "yandex");
 const authUser = {
   id: "user-1",
   username: "demo",
@@ -23,7 +28,7 @@ test.describe("auth flows", () => {
         contentType: "application/json",
         headers: { "Access-Control-Allow-Origin": "*" },
         body: JSON.stringify({
-          access_token: "login-token",
+          access_token: loginToken,
           user: authUser,
         }),
       });
@@ -40,7 +45,7 @@ test.describe("auth flows", () => {
     await expect(page.getByRole("heading", { name: "Недавние" })).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("token")))
-      .toBe("login-token");
+      .toBe(loginToken);
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("user")))
       .toContain('"username":"demo"');
@@ -86,7 +91,7 @@ test.describe("auth flows", () => {
         contentType: "application/json",
         headers: { "Access-Control-Allow-Origin": "*" },
         body: JSON.stringify({
-          access_token: "register-token",
+          access_token: registerToken,
           user: authUser,
         }),
       });
@@ -102,7 +107,7 @@ test.describe("auth flows", () => {
     await expect(page.getByRole("heading", { name: "Недавние" })).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("token")))
-      .toBe("register-token");
+      .toBe(registerToken);
   });
 
   test("shows duplicate-user registration errors", async ({ page }) => {
@@ -134,13 +139,13 @@ test.describe("auth flows", () => {
     page,
   }) => {
     await page.goto(
-      "/auth/callback?access_token=google-token&id=user-1&username=demo&email=demo%40example.com",
+      `/auth/callback?access_token=${googleToken}&id=user-1&username=demo&email=demo%40example.com`,
     );
 
     await expect(page).toHaveURL("/");
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("token")))
-      .toBe("google-token");
+      .toBe(googleToken);
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("user")))
       .toContain('"email":"demo@example.com"');
@@ -149,12 +154,12 @@ test.describe("auth flows", () => {
   test("persists Yandex fragment credentials and removes them from history", async ({ page, context }) => {
     const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));
-    await page.goto("/auth/callback?provider=yandex#access_token=yandex-token&id=user-1&username=demo&email=demo%40example.com");
+    await page.goto(`/auth/callback?provider=yandex#access_token=${yandexToken}&id=user-1&username=demo&email=demo%40example.com`);
     await expect(page).toHaveURL("/");
-    await expect.poll(() => page.evaluate(() => localStorage.getItem("token"))).toBe("yandex-token");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("token"))).toBe(yandexToken);
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("user") || "null"))).toEqual(authUser);
-    expect((await context.cookies()).find((cookie) => cookie.name === "token")?.value).toBe("yandex-token");
-    expect(requests.some((url) => url.includes("yandex-token"))).toBe(false);
+    expect((await context.cookies()).find((cookie) => cookie.name === "token")?.value).toBe(yandexToken);
+    expect(requests.some((url) => url.includes(yandexToken))).toBe(false);
   });
 
   test("rejects incomplete Yandex fragments and query credentials", async ({ page }) => {

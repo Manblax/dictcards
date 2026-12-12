@@ -61,8 +61,9 @@ interface MainLayoutProps {
 
 Файл: `components/AuthSessionSync.tsx`
 
-Синхронизирует клиентский токен из `localStorage` с cookie, которую читают
-Server Components. Если представления расходятся, вызывает `router.refresh()`.
+Сверяет токен из `localStorage` с cookie при открытии страницы, возврате во
+вкладку и изменениях в другой вкладке. По таймеру JWT или при отказе API
+для текущего токена очищает сессию и обновляет серверную часть страницы.
 
 ### `ThemeSync`
 

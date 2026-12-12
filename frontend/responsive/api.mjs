@@ -44,6 +44,18 @@ createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
   if (req.method === 'OPTIONS') return res.end();
   const url = new URL(req.url, 'http://127.0.0.1:3101');
+  if (url.pathname.startsWith('/dictcards')) {
+    const auth = req.headers.authorization;
+    if (auth?.endsWith('.revoked')) {
+      res.statusCode = 401;
+      return res.end();
+    }
+    if (auth?.endsWith('.unavailable')) {
+      res.statusCode = 503;
+      return res.end();
+    }
+    if (auth?.endsWith('.empty')) return res.end('[]');
+  }
   if (url.pathname.startsWith('/uploads/inline-')) {
     res.setHeader('Content-Type', 'image/svg+xml');
     return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="200" viewBox="0 0 240 200"><rect width="240" height="200" fill="#6366f1"/><circle cx="120" cy="100" r="60" fill="#fbbf24"/></svg>');

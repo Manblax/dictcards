@@ -1,3 +1,4 @@
+import { testToken } from "../test/auth-token";
 import { expect, test } from "@playwright/test";
 
 const api = "http://localhost:3001/auth";
@@ -46,12 +47,13 @@ test("clears the fragment, checks both passwords and returns to login with no st
     submissions.push(route.request().postDataJSON());
     await route.fulfill({ status: 204, headers });
   });
-  await context.addCookies([{ name: "token", value: "stale", url: "http://127.0.0.1:3000" }]);
-  await page.addInitScript(() => {
+  const previous = testToken();
+  await context.addCookies([{ name: "token", value: previous, url: "http://127.0.0.1:3000" }]);
+  await page.addInitScript((previous) => {
     if (location.pathname !== "/reset-password") return;
-    localStorage.setItem("token", "stale");
-    localStorage.setItem("user", JSON.stringify({ id: "reader", username: "reader" }));
-  });
+    localStorage.setItem("token", previous);
+    localStorage.setItem("user", JSON.stringify({ id: "reader", username: "reader", email: "reader@example.com" }));
+  }, previous);
   await page.goto(`/reset-password#token=${token}`);
   const password = page.getByLabel("Новый пароль", { exact: true });
   const confirmation = page.getByLabel("Повторите пароль");

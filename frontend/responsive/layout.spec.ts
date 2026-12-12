@@ -1,16 +1,9 @@
+import { signIn } from "./session";
 import { expect, test, type Page } from '@playwright/test';
 
 async function fitsWidth(page: Page) {
   const width = page.viewportSize()!.width;
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-}
-
-async function signIn(page: Page) {
-  await page.context().addCookies([{ name: 'token', value: 'responsive-test', url: 'http://127.0.0.1:3100' }]);
-  await page.addInitScript(() => {
-    localStorage.setItem('token', 'responsive-test');
-    localStorage.setItem('user', JSON.stringify({ id: 'test', username: 'responsive_tester', email: 'responsive@example.com' }));
-  });
 }
 
 test('public pages fit and authentication controls remain reachable', async ({ page }) => {

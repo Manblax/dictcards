@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { redirect } from "next/navigation";
-import { getModules } from "@/lib/api";
+import { getModules, SessionRejectedError } from "@/lib/api";
 import { getServerAuthToken } from "@/lib/server-auth";
 import SearchPage from "./page";
 
-vi.mock("@/lib/api", () => ({ getModules: vi.fn() }));
+vi.mock(import("@/lib/api"), async (original) => ({ ...await original(), getModules: vi.fn() }));
 vi.mock("@/lib/server-auth", () => ({ getServerAuthToken: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn(() => { throw new Error("redirect"); }),
@@ -62,5 +62,11 @@ describe("SearchPage", () => {
     await expect(SearchPage({ searchParams: Promise.resolve({ q: "lesson" }) })).rejects.toThrow("redirect");
     expect(redirect).toHaveBeenCalledWith("/login?redirect=%2Fsearch%3Fq%3Dlesson");
     expect(getModules).not.toHaveBeenCalled();
+  });
+
+  it("preserves the query when the API rejects the cookie", async () => {
+    vi.mocked(getModules).mockRejectedValue(new SessionRejectedError());
+    await expect(SearchPage({ searchParams: Promise.resolve({ q: "lesson" }) })).rejects.toThrow("redirect");
+    expect(redirect).toHaveBeenCalledWith("/login?error=session_expired&redirect=%2Fsearch%3Fq%3Dlesson");
   });
 });

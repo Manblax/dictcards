@@ -1,3 +1,4 @@
+import { testToken } from "../test/auth-token";
 import { describe, expect, it, vi } from "vitest";
 
 import { DICTIONARY_SOURCE_SETTING_KEY } from "./dictionary-settings";
@@ -12,6 +13,7 @@ import {
   login,
   lookupDictionary,
   register,
+  SessionRejectedError,
   synthesizeSpeech,
   updateModule,
   updateTerm,
@@ -20,6 +22,8 @@ import {
 } from "./api";
 
 describe("api utilities", () => {
+  const storedToken = testToken();
+
   it("builds public API URLs", () => {
     expect(getPublicApiUrl()).toBe("http://localhost:3001");
     expect(getPublicApiUrl("/auth/login")).toBe(
@@ -38,7 +42,7 @@ describe("api utilities", () => {
   });
 
   it("requests modules with bearer auth when a token is stored", async () => {
-    localStorage.setItem("token", "stored-token");
+    localStorage.setItem("token", storedToken);
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify([{ id: "module-1" }]), {
         status: 200,
@@ -51,7 +55,7 @@ describe("api utilities", () => {
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://localhost:3001/dictcards?skip=20&take=10");
-    expect(init.headers.get("Authorization")).toBe("Bearer stored-token");
+    expect(init.headers.get("Authorization")).toBe(`Bearer ${storedToken}`);
   });
 
   it("encodes title searches and keeps pagination and authentication", async () => {
@@ -68,14 +72,15 @@ describe("api utilities", () => {
     expect(init.headers.get("Authorization")).toBe("Bearer search-token");
   });
 
-  it("returns an empty module list for unauthorized responses", async () => {
-    localStorage.setItem("token", "stored-token");
+  it.each([401, 403])("distinguishes rejection (%i) from empty or missing modules", async (status) => {
+    localStorage.setItem("token", storedToken);
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response(null, { status: 401 })),
+      vi.fn().mockResolvedValue(new Response(null, { status })),
     );
 
-    await expect(getModules()).resolves.toEqual([]);
+    await expect(getModules()).rejects.toThrow(SessionRejectedError);
+    await expect(getModule("module-1")).rejects.toThrow(SessionRejectedError);
   });
 
   it("returns null for a module request without auth", async () => {
@@ -193,13 +198,13 @@ describe("api utilities", () => {
   });
 
   it("uses the stored token for card edits and preserves an omitted image field", async () => {
-    localStorage.setItem("token", "stored-token");
+    localStorage.setItem("token", storedToken);
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ id: "term-2", term: "bore", definition: "" }));
     vi.stubGlobal("fetch", fetchMock);
 
     await updateTerm("module-1", "term-2", { term: "bore", definition: "" });
 
-    expect(fetchMock.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer stored-token");
+    expect(fetchMock.mock.calls[0][1].headers.get("Authorization")).toBe(`Bearer ${storedToken}`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ term: "bore", definition: "" });
   });
 
@@ -227,7 +232,7 @@ describe("api utilities", () => {
   });
 
   it("looks up dictionary entries with the stored source preference", async () => {
-    localStorage.setItem("token", "stored-token");
+    localStorage.setItem("token", storedToken);
     localStorage.setItem(DICTIONARY_SOURCE_SETTING_KEY, "oxford");
     const lookupResult = {
       word: "run",
@@ -253,7 +258,7 @@ describe("api utilities", () => {
     expect(url).toBe(
       "http://localhost:3001/dictionary/lookup?word=run&source=oxford",
     );
-    expect(init.headers.get("Authorization")).toBe("Bearer stored-token");
+    expect(init.headers.get("Authorization")).toBe(`Bearer ${storedToken}`);
   });
 
   it("honors an explicitly captured dictionary source", async () => {
@@ -310,7 +315,7 @@ describe("api utilities", () => {
     );
   });
   it("fetches TTS as a blob with bearer authentication", async () => {
-    localStorage.setItem("token", "stored-token");
+    localStorage.setItem("token", storedToken);
     const fetchMock = vi
       .fn()
       .mockResolvedValue(
@@ -322,7 +327,7 @@ describe("api utilities", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://localhost:3001/tts");
     expect(init.method).toBe("POST");
-    expect(init.headers.get("Authorization")).toBe("Bearer stored-token");
+    expect(init.headers.get("Authorization")).toBe(`Bearer ${storedToken}`);
     expect(JSON.parse(init.body)).toEqual({ text: "hello", variant: "us" });
   });
 

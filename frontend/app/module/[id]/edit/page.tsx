@@ -1,7 +1,5 @@
 import ModuleForm from "@/components/ModuleForm";
-import { getModule } from "@/lib/api";
-import { getServerAuthToken } from "@/lib/server-auth";
-import { redirect } from "next/navigation";
+import { getModuleForPage } from "@/lib/server-modules";
 
 interface EditPageProps {
   params: Promise<{
@@ -11,13 +9,7 @@ interface EditPageProps {
 
 export default async function EditPage({ params }: EditPageProps) {
   const { id } = await params;
-  const token = await getServerAuthToken();
-
-  if (!token) {
-    redirect(`/login?redirect=/module/${id}/edit`);
-  }
-
-  const module = await getModule(id, { token });
+  const module = await getModuleForPage(id, `/module/${id}/edit`);
 
   if (!module) {
     return (

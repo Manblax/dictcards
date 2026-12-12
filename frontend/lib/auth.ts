@@ -1,9 +1,9 @@
 "use client";
 
+import { tokenExpiresAt } from "./auth-token";
 import { clearStoredPronunciations } from "./pronunciation-store";
 
 const TOKEN_COOKIE_NAME = "token";
-const TOKEN_MAX_AGE_SECONDS = 60 * 60;
 export const AUTH_STATE_CHANGE_EVENT = "auth-state-change";
 
 export interface AuthUser {
@@ -22,11 +22,11 @@ function getCookieValue(name: string) {
     .find((part) => part.startsWith(`${name}=`))
     ?.split("=")[1];
 
-  return value ? decodeURIComponent(value) : null;
+  return value || null;
 }
 
-function setTokenCookie(token: string) {
-  document.cookie = `${TOKEN_COOKIE_NAME}=${encodeURIComponent(token)}; path=/; max-age=${TOKEN_MAX_AGE_SECONDS}; samesite=lax`;
+function setTokenCookie(token: string, expiresAt: number) {
+  document.cookie = `${TOKEN_COOKIE_NAME}=${encodeURIComponent(token)}; path=/; expires=${new Date(expiresAt).toUTCString()}; samesite=lax`;
 }
 
 function clearTokenCookie() {
@@ -41,7 +41,7 @@ function emitAuthStateChange(user: AuthUser | null) {
   );
 }
 
-export function getStoredUser(): AuthUser | null {
+function readUser(): AuthUser | null {
   const storedUser = localStorage.getItem("user");
 
   if (!storedUser) {
@@ -49,25 +49,35 @@ export function getStoredUser(): AuthUser | null {
   }
 
   try {
-    return JSON.parse(storedUser) as AuthUser;
-  } catch (error) {
-    console.error("Failed to parse stored user", error);
-    localStorage.removeItem("user");
+    const user = JSON.parse(storedUser);
+    if (typeof user?.id !== "string" || !user.id ||
+        typeof user.username !== "string" || typeof user.email !== "string") {
+      return null;
+    }
+    return user;
+  } catch {
     return null;
   }
 }
 
+export function getStoredUser(): AuthUser | null {
+  return tokenExpiresAt(localStorage.getItem("token")) > Date.now() ? readUser() : null;
+}
+
 export function persistAuthSession(token: string, user: AuthUser) {
-  const previous = getStoredUser()?.id;
+  const expiresAt = tokenExpiresAt(token);
+  if (expiresAt <= Date.now()) throw new Error("Invalid or expired session");
+
+  const previous = readUser()?.id;
   if (previous && previous !== user.id) void clearStoredPronunciations(previous);
   localStorage.setItem("token", token);
   localStorage.setItem("user", JSON.stringify(user));
-  setTokenCookie(token);
+  setTokenCookie(token, expiresAt);
   emitAuthStateChange(user);
 }
 
 export function clearAuthSession() {
-  const previous = getStoredUser()?.id;
+  const previous = readUser()?.id;
   if (previous) void clearStoredPronunciations(previous);
   localStorage.removeItem("token");
   localStorage.removeItem("user");
@@ -78,14 +88,17 @@ export function clearAuthSession() {
 export function syncAuthCookieFromStorage() {
   const storedToken = localStorage.getItem("token");
   const cookieToken = getCookieValue(TOKEN_COOKIE_NAME);
+  if (storedToken === null && !cookieToken && localStorage.getItem("user") === null) return false;
 
-  if (!storedToken && cookieToken) {
-    clearTokenCookie();
+  const expiresAt = tokenExpiresAt(storedToken);
+
+  if (!storedToken || expiresAt <= Date.now() || !readUser()) {
+    clearAuthSession();
     return true;
   }
 
-  if (storedToken && cookieToken !== storedToken) {
-    setTokenCookie(storedToken);
+  if (cookieToken !== storedToken) {
+    setTokenCookie(storedToken, expiresAt);
     return true;
   }
 

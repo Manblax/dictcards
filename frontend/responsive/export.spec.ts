@@ -1,11 +1,8 @@
+import { signIn } from "./session";
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
-  await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
-  await page.addInitScript(() => {
-    localStorage.setItem("token", "responsive-test");
-    localStorage.setItem("user", JSON.stringify({ id: "test", username: "tester", email: "test@example.com" }));
-  });
+  await signIn(page);
 });
 
 test("export is usable by keyboard on desktop and as a sheet on phones", async ({ page }, info) => {

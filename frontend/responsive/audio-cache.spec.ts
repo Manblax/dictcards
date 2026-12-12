@@ -1,3 +1,5 @@
+import { testToken } from "../test/auth-token";
+import { signIn } from "./session";
 import { expect, test } from "@playwright/test";
 
 // A short, valid silent PCM recording exercises real Blob URL playback.
@@ -18,13 +20,11 @@ function recording() {
   return wav;
 }
 
+const token = testToken();
+
 test.beforeEach(async ({ page }) => {
-  await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
+  await signIn(page, token);
   await page.addInitScript(() => {
-    localStorage.setItem("token", "responsive-test");
-    if (!localStorage.getItem("user")) {
-      localStorage.setItem("user", JSON.stringify({ id: "test", username: "tester", email: "test@example.com" }));
-    }
     localStorage.setItem("preferred-pronunciation-variant", "uk");
   });
 });
@@ -50,7 +50,7 @@ test("isolates accounts and stops reusing IPA at the server deadline", async ({ 
   }
   await visit(1);
   await visit(1);
-  await page.evaluate(() => localStorage.setItem("user", JSON.stringify({ id: "other", username: "other" })));
+  await page.evaluate(() => localStorage.setItem("user", JSON.stringify({ id: "other", username: "other", email: "other@example.com" })));
   await visit(2);
   await page.clock.setFixedTime(new Date(start + 59000));
   await visit(2);
@@ -215,7 +215,7 @@ test("separates sources, refreshes a removed recording once and clears saved loo
   await page.getByRole("button", { name: "Меню пользователя" }).click();
   await page.getByRole("button", { name: "Выйти" }).click();
   await expect(page).toHaveURL(/\/login/);
-  await page.context().addCookies([{ name: "token", value: "responsive-test", url: "http://127.0.0.1:3100" }]);
+  await page.context().addCookies([{ name: "token", value: token, url: "http://127.0.0.1:3100" }]);
   await visit("oxford");
   await visit("cambridge");
   expect(lookups.slice(3)).toEqual(["oxford", "cambridge"]);

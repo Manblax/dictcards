@@ -1,8 +1,7 @@
 import WriteExercise from "@/components/WriteExercise";
-import { getModule } from "@/lib/api";
-import { getServerAuthToken } from "@/lib/server-auth";
+import { getModuleForPage } from "@/lib/server-modules";
 import { getStudyHref, getStudyTerms, isStarredStudy, type StudySearchParams } from "@/lib/study-scope";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 interface WritePageProps {
   searchParams: Promise<StudySearchParams>;
@@ -14,13 +13,7 @@ interface WritePageProps {
 export default async function WritePage({ params, searchParams }: WritePageProps) {
   const { id } = await params;
   const starredOnly = isStarredStudy(await searchParams);
-  const token = await getServerAuthToken();
-
-  if (!token) {
-    redirect(`/login?redirect=${encodeURIComponent(getStudyHref(id, starredOnly, "write"))}`);
-  }
-
-  const module = await getModule(id, { token });
+  const module = await getModuleForPage(id, getStudyHref(id, starredOnly, "write"));
 
   if (!module) {
     notFound();

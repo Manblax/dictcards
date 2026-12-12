@@ -1,5 +1,7 @@
 export function getAuthErrorMessage(error: string): string {
   switch (error) {
+    case "session_expired":
+      return "Сеанс завершён. Войдите снова.";
     case "oauth": // Legacy Google error links.
       return "Не удалось войти через Google. Попробуйте еще раз.";
     case "yandex_not_configured":
