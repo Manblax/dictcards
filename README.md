@@ -74,6 +74,10 @@ DICTIONARY_SERVICE_URL=http://dictionary-service:4000
 Google OAuth необязателен для обычной регистрации. Для него дополнительно
 укажите `GOOGLE_CLIENT_ID` и `GOOGLE_CLIENT_SECRET`.
 
+Для ссылки «Забыли пароль?» [настройте SMTP на backend](backend/README.md#восстановление-пароля).
+Без почтового сервера вход и регистрация работают, а форма восстановления
+сообщает, что отправить письмо не удалось.
+
 Значения паролей и JWT в примерах предназначены только для локальной разработки.
 Для production создайте отдельные случайные секреты. Перед первым коммитом
 настройте [локальную проверку секретов](docs/security.md).
@@ -175,6 +179,7 @@ npm --prefix frontend run dev
 | --- | --- | --- |
 | `/` | публичный | Гостевой экран или последние модули пользователя |
 | `/register`, `/login` | публичный | Регистрация и вход |
+| `/forgot-password`, `/reset-password` | публичный | Запрос письма и смена пароля по одноразовой ссылке |
 | `/library` | защищённый | Библиотека модулей |
 | `/search?q=...` | защищённый | Поиск по названию своих модулей |
 | `/create` | защищённый | Создание модуля |
@@ -225,6 +230,8 @@ endpoint доступны без JWT.
 
 - `POST /auth/register`
 - `POST /auth/login`
+- `POST /auth/forgot-password`
+- `POST /auth/reset-password`
 - `GET /auth/google`
 - `GET /auth/google/callback`
 - `GET /auth/yandex`

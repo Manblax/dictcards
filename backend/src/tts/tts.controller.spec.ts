@@ -4,6 +4,7 @@ import { PassportModule } from '@nestjs/passport';
 import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { JwtStrategy } from '../auth/strategies/jwt.strategy';
+import { PrismaService } from '../prisma/prisma.service';
 import { TtsController } from './tts.controller';
 import { TtsService } from './tts.service';
 
@@ -16,6 +17,14 @@ describe('TTS HTTP endpoint', () => {
       controllers: [TtsController],
       providers: [
         JwtStrategy,
+        {
+          provide: PrismaService,
+          useValue: {
+            user: {
+              findUnique: async () => ({ username: 'test', sessionVersion: 0 }),
+            },
+          },
+        },
         { provide: TtsService, useValue: { synthesize } },
       ],
     }).compile();

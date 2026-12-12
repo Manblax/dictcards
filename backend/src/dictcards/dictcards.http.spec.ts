@@ -15,6 +15,7 @@ describe('dictcard term HTTP endpoints', () => {
   let terms: ReturnType<typeof termFixtures>;
   let nextTermId: number;
   const prisma = {
+    user: { findUnique: async () => ({ username: 'alice', sessionVersion: 0 }) },
     module: { findFirst: jest.fn(), update: jest.fn() },
     term: { findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
     $transaction: jest.fn(),

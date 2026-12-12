@@ -12,15 +12,18 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  username  String   @unique
-  password  String
-  yandexId  String?  @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                     String    @id @default(uuid())
+  email                  String    @unique
+  username               String    @unique
+  password               String
+  yandexId               String?   @unique
+  sessionVersion         Int       @default(0)
+  passwordResetHash      String?   @unique
+  passwordResetExpiresAt DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
-  modules   Module[]
+  modules Module[]
 }
 
 model Module {

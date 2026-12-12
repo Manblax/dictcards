@@ -31,7 +31,7 @@ NestJS API для авторизации, пользовательских мо�
 
 ## Модель данных
 
-- `User`: уникальные `email` и `username`, bcrypt-хеш пароля и необязательный уникальный `yandexId`.
+- `User` хранит уникальные `email` и `username`, bcrypt-хеш пароля, необязательный уникальный `yandexId`, версию сессии, хеш и срок действия ссылки восстановления.
 - `Module`: название, описание, автор, владелец и количество терминов.
 - `Term`: термин, определение, изображение, избранное и позиция в модуле.
 - `DictionaryEntry`: кеш нормализованного словарного ответа по паре
@@ -68,6 +68,29 @@ Google OAuth реализован напрямую через OAuth endpoints Go
 старых записей также поддерживается ветка `userId IS NULL AND author = username`.
 Чужой или отсутствующий модуль возвращает 404, а не 403.
 
+## Восстановление пароля
+
+В `backend/.env` для локального запуска или в `.env.vps` на сервере задайте
+`SMTP_HOST`, `SMTP_PORT` и `SMTP_FROM` (разрешённый адрес отправителя).
+Если сервер требует авторизацию, укажите вместе `SMTP_USER` и `SMTP_PASSWORD`.
+Порт 465 использует TLS с начала соединения. На остальных портах STARTTLS
+обязателен в production и при передаче учётных данных. Проверьте публичный адрес приложения в `FRONTEND_URL`
+(в production требуется HTTPS). Перезапустите backend с новым окружением.
+
+Форма «Забыли пароль?» отправляет адрес в `POST /auth/forgot-password`.
+Backend ищет точное совпадение с адресом аккаунта. При настроенном SMTP
+для любого корректного адреса возвращается 202. Отправка идёт в фоне.
+При отсутствии конфигурации возвращается 503. Письмо можно запросить
+один раз в минуту. Новая ссылка заменяет предыдущую и действует 30 минут.
+В БД сохраняется только SHA-256 токена. Страница `/reset-password` читает
+токен из фрагмента URL и убирает его из адресной строки.
+
+`POST /auth/reset-password` принимает новый пароль от 8 символов до 72 байт
+UTF-8. При успехе backend возвращает 204, отправляет уведомление и увеличивает
+`User.sessionVersion`. Защищённые запросы сверяют эту версию с JWT.
+Токены, выпущенные до миграции, считаются версией 0. Повторное использование
+ссылки или истечение срока даёт 410.
+
 ## API
 
 ### Состояние
@@ -78,6 +101,8 @@ Google OAuth реализован напрямую через OAuth endpoints Go
 
 - `POST /auth/register`
 - `POST /auth/login`
+- `POST /auth/forgot-password` — `{ email }`
+- `POST /auth/reset-password` — `{ token, password }`
 - `GET /auth/google`
 - `GET /auth/google/callback`
 - `GET /auth/yandex`
@@ -133,7 +158,10 @@ Backend ищет запись по нормализованному слову �
 | `PORT` | Порт backend | `3001` |
 | `DATABASE_URL` | PostgreSQL connection string | обязательно |
 | `JWT_SECRET` | Подпись JWT | небезопасный dev fallback |
-| `FRONTEND_URL` | CORS origin и OAuth redirect target | `http://localhost:3000` |
+| `FRONTEND_URL` | CORS, OAuth и ссылки восстановления | `http://localhost:3000` |
+| `SMTP_HOST` / `SMTP_FROM` | Почтовый сервер и адрес отправителя | нужны для восстановления пароля |
+| `SMTP_PORT` | Порт SMTP | `587` |
+| `SMTP_USER` / `SMTP_PASSWORD` | Учётные данные SMTP | не заданы |
 | `GOOGLE_CLIENT_ID` | Google OAuth client | нужен только для Google OAuth |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth secret | нужен только для Google OAuth |
 | `GOOGLE_CALLBACK_URL` | Google callback URL | `http://localhost:3001/auth/google/callback` |

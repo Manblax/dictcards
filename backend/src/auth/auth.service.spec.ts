@@ -16,6 +16,7 @@ describe('AuthService registration session', () => {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockImplementation(async ({ data }) => ({
         id: 'registered-user',
+        sessionVersion: 0,
         ...data,
       })),
     };
@@ -33,6 +34,7 @@ describe('AuthService registration session', () => {
 
     expect(tokens.verify(result.access_token)).toMatchObject({
       sub: 'registered-user',
+      sessionVersion: 0,
       username: 'new-user',
     });
     expect(result.user).toEqual({
@@ -51,6 +53,7 @@ describe('AuthService identity resolution', () => {
     email: 'demo@yandex.ru',
     username: 'demo',
     password: 'existing-hash',
+    sessionVersion: 1,
     yandexId: null as string | null,
   };
   const model = {
@@ -96,7 +99,7 @@ describe('AuthService identity resolution', () => {
       access_token: 'app-token',
       user: { id: user.id, username: 'demo1', email: user.email },
     });
-    expect(jwt.sign).toHaveBeenCalledWith({ sub: user.id, username: 'demo1' });
+    expect(jwt.sign).toHaveBeenCalledWith({ sub: user.id, username: 'demo1', sessionVersion: 1 });
   });
 
   it('links by exact email without overwriting password, profile or modules', async () => {

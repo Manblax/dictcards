@@ -311,6 +311,30 @@ export async function login(data: any) {
   return res.json();
 }
 
+export class PasswordResetError extends Error {
+  constructor(public readonly status: number) {
+    super("Password reset request failed");
+  }
+}
+
+async function postPasswordReset(path: string, data: Record<string, string>) {
+  const res = await fetch(getPublicApiUrl(path), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new PasswordResetError(res.status);
+}
+
+export function requestPasswordReset(email: string) {
+  return postPasswordReset("/auth/forgot-password", { email });
+}
+
+export function resetPassword(token: string, password: string) {
+  return postPasswordReset("/auth/reset-password", { token, password });
+}
+
 export class AudioRequestError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);

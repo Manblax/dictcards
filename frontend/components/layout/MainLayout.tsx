@@ -15,7 +15,8 @@ const MainLayout = ({ children, isAuthenticated }: MainLayoutProps) => {
 
   const isEditorPage = pathname === "/create" || /^\/module\/[^/]+\/edit\/?$/.test(pathname);
 
-  if (!isAuthenticated) {
+  // Keep the recovery form mounted when the session cookie is synced or cleared.
+  if (!isAuthenticated || pathname === "/forgot-password" || pathname === "/reset-password") {
     return (
       <div className="flex min-h-dvh min-w-0 flex-col [--app-header-height:73px]">
         <Header isAuthenticated={false} />

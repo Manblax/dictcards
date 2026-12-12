@@ -14,7 +14,7 @@ async function signIn(page: Page) {
 }
 
 test('public pages fit and authentication controls remain reachable', async ({ page }) => {
-  for (const path of ['/', '/login', '/register']) {
+  for (const path of ['/', '/login', '/register', '/forgot-password', '/reset-password#token=' + 'a'.repeat(43)]) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();
     await fitsWidth(page);

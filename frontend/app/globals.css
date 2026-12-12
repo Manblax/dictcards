@@ -510,26 +510,6 @@ body {
     padding-block: 1.5rem;
   }
 
-  .auth-input {
-    min-height: 2.75rem;
-  }
-
-  .password-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.75rem;
-    height: 2.75rem;
-    top: 1.75rem;
-    right: 0.25rem;
-  }
-
-  .auth-input[type="password"],
-  .auth-input[autocomplete="current-password"],
-  .auth-input[autocomplete="new-password"] {
-    padding-right: 3rem;
-  }
-
   html:has(.user-menu:focus-within) {
     overflow: hidden;
   }
